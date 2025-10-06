@@ -1,0 +1,7 @@
+<?xml version="1.0" ?>
+<database>
+    <host>localhost</host>
+    <user>diskwipe</user>
+    <password>Cpng123!</password>
+    <database>pxe_format_log</database>
+</database>

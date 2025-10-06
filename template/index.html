@@ -1,0 +1,176 @@
+{% extends "layout.html" %}
+
+{% block title %}대시보드 - {{ super() }}{% endblock %}
+
+{% block header_title %}대시보드{% endblock %}
+
+{% block content %}
+<!-- 상단 영역: Server Status -->
+<div class="mb-6">
+    <h3 class="text-base font-semibold leading-6 text-gray-900">서버 상태</h3>
+    <dl class="mt-2 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+        <!-- DHCP, TFTP 상태 카드가 제거되어 디스크 용량 카드만 남습니다. -->
+        <div id="disk-space-card" class="overflow-hidden rounded-lg bg-white px-4 py-5 shadow sm:p-6"></div>
+    </dl>
+</div>
+
+<!-- 하단 영역: 클라이언트 상태 박스 -->
+<div>
+    <div class="flex items-center justify-between">
+        <h3 class="text-base font-semibold leading-6 text-gray-900">클라이언트 작업 현황</h3>
+    </div>
+    <div id="client-grid" class="mt-2 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
+        <!-- 클라이언트 박스가 여기에 동적으로 추가됩니다. -->
+    </div>
+</div>
+
+<!-- 클라이언트 박스 템플릿 (숨김 처리) -->
+<template id="client-box-template">
+    <div class="client-box overflow-hidden rounded-lg bg-white shadow">
+            <div class="p-5">
+                <div class="flex items-center">
+                    <div class="flex-shrink-0">
+                        <div class="status-icon-container rounded-md bg-gray-100 p-2">
+                            <svg class="h-5 w-5 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor">
+                                <path stroke-linecap="round" stroke-linejoin="round" d="M9 17.25v1.007a3 3 0 01-.879 2.122L7.5 21h9l-1.621-.621A3 3 0 0115 18.257V17.25m6-12V15a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 15V5.25A2.25 2.25 0 015.25 3h13.5A2.25 2.25 0 0121 5.25z" />
+                            </svg>
+                        </div>
+                    </div>
+                    <div class="ml-5 w-0 flex-1">
+                        <dt class="client-title truncate text-sm font-medium text-gray-500">Client</dt>
+                        <dd class="status-text text-lg font-semibold tracking-tight text-gray-900">Waiting...</dd>
+                    </div>
+                </div>
+            </div>
+            <div class="client-details-container bg-gray-50 px-5 py-3 hidden">
+                <div class="text-sm space-y-1">
+                    <p><strong>MAC:</strong> <span class="mac-address font-mono"></span></p>
+                    <p><strong>PC:</strong> <span class="pc-info"></span></p>
+                    <p><strong>S/N:</strong> <span class="pc-serial font-mono"></span></p>
+                    <p><strong>Disk:</strong> <span class="disk-info font-mono"></span></p>
+                    <p class="message-text text-xs text-gray-500 mt-2 truncate" title=""></p>
+                </div>
+            </div>
+        </div>
+</template>
+
+
+<script>
+    function updateDiskSpace() {
+        fetch('/api/disk_space')
+            .then(response => response.json())
+            .then(data => {
+                const card = document.getElementById('disk-space-card');
+                if (data.error) {
+                    card.innerHTML = `<div class="text-red-500">Error: ${data.error}</div>`;
+                    return;
+                }
+
+                const formatBytes = (bytes, decimals = 2) => {
+                    if (bytes === 0) return '0 Bytes';
+                    const k = 1024;
+                    const dm = decimals < 0 ? 0 : decimals;
+                    const sizes = ['Bytes', 'KB', 'MB', 'GB', 'TB', 'PB'];
+                    const i = Math.floor(Math.log(bytes) / Math.log(k));
+                    return parseFloat((bytes / Math.pow(k, i)).toFixed(dm)) + ' ' + sizes[i];
+                };
+
+                const percent = (data.used / data.total) * 100;
+                const percentColor = percent > 90 ? 'bg-red-500' : percent > 70 ? 'bg-yellow-500' : 'bg-green-500';
+
+                card.innerHTML = `
+                    <dt class="truncate text-sm font-medium text-gray-500">디스크 용량</dt>
+                    <dd class="mt-1 flex items-baseline justify-between">
+                        <div class="flex items-baseline text-2xl font-semibold text-indigo-600">
+                            ${formatBytes(data.free)}
+                            <span class="ml-2 text-sm font-medium text-gray-500">남음</span>
+                        </div>
+                    </dd>
+                    <div class="mt-2">
+                        <div class="w-full bg-gray-200 rounded-full h-2.5">
+                            <div class="${percentColor} h-2.5 rounded-full" style="width: ${percent.toFixed(2)}%"></div>
+                        </div>
+                        <div class="text-xs text-gray-500 mt-1 text-right">${formatBytes(data.used)} / ${formatBytes(data.total)}</div>
+                    </div>
+                `;
+            })
+            .catch(error => console.error('Error fetching disk space:', error));
+    }
+
+    function updateClientStatus() {
+        fetch(`/api/clients`)
+            .then(response => response.json())
+            .then(clients => {
+                const grid = document.getElementById('client-grid');
+                const template = document.getElementById('client-box-template');
+                
+                // 항상 최소 4개의 박스를 유지하도록 클라이언트 수를 조정합니다.
+                const displayCount = Math.max(4, clients.length);
+                
+                // 현재 박스 수와 필요한 박스 수가 다르면 그리드를 다시 그립니다.
+                if (grid.children.length !== displayCount) {
+                    grid.innerHTML = ''; // 기존 박스 모두 제거
+                    for (let i = 0; i < displayCount; i++) {
+                        const clone = template.content.cloneNode(true);
+                        grid.appendChild(clone);
+                    }
+                }
+
+                // 각 박스에 데이터를 채웁니다.
+                const clientBoxes = grid.querySelectorAll('.client-box');
+                clientBoxes.forEach((box, i) => {
+                    const client = clients[i]; // i번째 클라이언트 데이터 (없으면 undefined)
+                    updateBoxContent(box, client, i + 1);
+                });
+            })
+            .catch(error => console.error('Error fetching client status:', error));
+    }
+
+    function updateBoxContent(box, client, boxNumber) {
+        const detailsContainer = box.querySelector('.client-details-container');
+        const statusText = box.querySelector('.status-text');
+        const iconContainer = box.querySelector('.status-icon-container');
+        const clientTitle = box.querySelector('.client-title');
+
+        const statusClasses = {
+            'success': { text: 'text-green-700', bg: 'bg-green-100', icon: '<svg class="h-5 w-5 text-green-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 12.75L11.25 15 15 9.75M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>' },
+            'failed': { text: 'text-red-700', bg: 'bg-red-100', icon: '<svg class="h-5 w-5 text-red-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9.75 9.75l4.5 4.5m0-4.5l-4.5 4.5M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>' },
+            'wiping': { text: 'text-yellow-700', bg: 'bg-yellow-100', icon: '<svg class="h-5 w-5 text-yellow-600 animate-spin" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>' },
+            'start_wipe': { text: 'text-blue-700', bg: 'bg-blue-100', icon: '<svg class="h-5 w-5 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>' },
+            'default': { text: 'text-gray-700', bg: 'bg-gray-100', icon: '<svg class="h-5 w-5 text-gray-400" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" d="M9 17.25v1.007a3 3 0 01-.879 2.122L7.5 21h9l-1.621-.621A3 3 0 0115 18.257V17.25m6-12V15a2.25 2.25 0 01-2.25 2.25H5.25A2.25 2.25 0 013 15V5.25A2.25 2.25 0 015.25 3h13.5A2.25 2.25 0 0121 5.25z" /></svg>' }
+        };
+
+        if (client) {
+            const statusClass = statusClasses[client.status] || statusClasses['default'];
+            clientTitle.textContent = `Client ${boxNumber}`;
+            statusText.textContent = client.status;
+            statusText.className = `text-lg font-semibold tracking-tight ${statusClass.text}`;
+            iconContainer.innerHTML = statusClass.icon;
+            iconContainer.className = `rounded-md p-2 ${statusClass.bg}`;
+
+            detailsContainer.classList.remove('hidden');
+            box.querySelector('.mac-address').textContent = client.mac_address;
+            box.querySelector('.pc-info').textContent = `${client.pc_manufacturer || 'N/A'} ${client.pc_model || ''}`;
+            box.querySelector('.pc-serial').textContent = client.pc_serial || 'N/A';
+            box.querySelector('.disk-info').textContent = `${client.disk_model || 'N/A'} (${client.disk_serial || 'N/A'})`;
+            box.querySelector('.message-text').textContent = client.message || '';
+            box.querySelector('.message-text').title = client.message || '';
+        } else {
+            clientTitle.textContent = `Client ${boxNumber}`;
+            statusText.textContent = 'Waiting...';
+            statusText.className = 'text-lg font-semibold tracking-tight text-gray-900';
+            iconContainer.innerHTML = statusClasses['default'].icon;
+            iconContainer.className = `rounded-md bg-gray-100 p-2`;
+            detailsContainer.classList.add('hidden');
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', () => {
+        updateClientStatus();
+        updateDiskSpace();
+        // 1분마다 클라이언트 상태를, 하루에 한 번 디스크 상태를 업데이트합니다.
+        setInterval(updateClientStatus, 60000); // 1분마다 업데이트
+        setInterval(updateDiskSpace, 86400000); // 24시간(하루)마다 업데이트
+    });
+</script>
+{% endblock %}
