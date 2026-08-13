@@ -1,9 +1,8 @@
 import subprocess
 import os
 import json
-import urllib.request
 from datetime import datetime
-import locale
+import urllib.request
 import sys
 import configparser
 
@@ -132,7 +131,7 @@ def send_request(url, data):
         req.add_header('Content-Length', len(jsondataasbytes))
         
         print(f"  - 서버로 데이터 전송 중... ({url})")
-        response = urllib.request.urlopen(req, jsondataasbytes)
+        response = urllib.request.urlopen(req, jsondataasbytes, timeout=15)
         print("  - 서버 응답 성공.")
         return json.loads(response.read().decode('utf-8'))
     except Exception as e:
@@ -144,11 +143,6 @@ def main():
     print("== Step 1: Start Wipe Session ==")
     print("="*50)
 
-    server_url = get_server_url()
-    if not server_url:
-        input("아무 키나 눌러 종료하세요...")
-        return
-
     system_info = get_system_info()
     selected_disk = get_disk_info()
 
@@ -159,41 +153,35 @@ def main():
 
     start_time = datetime.now()
     
-    # 서버에 보낼 데이터 (Payload)
-    start_payload = {
+    # 로컬 세션 파일에 저장할 데이터 (end_wipe.py에서 사용)
+    session_data = {
         **system_info,
         **selected_disk,
-        'mac_address': system_info.get('pc_serial'), # MAC 대신 시리얼을 고유 ID로 사용
         'start_time': start_time.isoformat(),
         'wipe_method': "3 Passes DiskWipe",
-        'message': f"Wipe started on disk {selected_disk['index']} with SDelete64."
+        'message': f"Wipe started on disk {selected_disk.get('index', 'N/A')}."
     }
     
-    # 로컬 세션 파일에 저장할 데이터
-    session_data = {
-        'pc_serial': system_info.get('pc_serial'),
-        'start_time': start_time.isoformat(),
-        'pc_manufacturer': system_info.get('pc_manufacturer'),
-        'pc_model': system_info.get('pc_model'),
-        'disk_manufacturer': selected_disk.get('disk_manufacturer'),
-        'disk_model': selected_disk.get('disk_model'),
-        'disk_serial': selected_disk.get('disk_serial'),
-        'wipe_method': "3 Passes DiskWipe"
-    }
-
-    # 1. 서버에 작업 시작 보고
-    print("\n3. 서버에 작업 시작을 보고합니다...")
-    if not send_request(f"{server_url}/api/start_wipe", start_payload):
-        print("[경고] 서버에 작업 시작을 보고하지 못했습니다. 로컬에만 기록됩니다.")
-
-    # 2. 로컬에 세션 정보 저장 (XML 대신 JSON 사용)
+    # 로컬에 세션 정보 저장
     try:
         session_path = os.path.join(get_application_path(), SESSION_FILE)
         with open(session_path, 'w', encoding='utf-8') as f:
             json.dump(session_data, f, indent=4)
-        print(f"\n4. 세션 정보가 '{SESSION_FILE}' 파일에 저장되었습니다.")
+        print(f"\n3. 세션 정보가 '{SESSION_FILE}' 파일에 저장되었습니다.")
     except Exception as e:
         print(f"[오류] '{SESSION_FILE}' 파일 저장 실패: {e}")
+
+    # 서버에 Wiping 상태 PDF 생성 요청
+    print("\n4. 서버에 Wiping 상태 PDF 생성을 요청합니다...")
+    server_url = get_server_url()
+    if server_url:
+        result = send_request(f"{server_url}/api/start_certificate", session_data)
+        if result and result.get('status') == 'success':
+            print(f"  - Wiping PDF 생성 완료: {result.get('path', '')}")
+        else:
+            print("  [경고] Wiping PDF 생성에 실패했습니다. 세션은 정상적으로 저장되었습니다.")
+    else:
+        print("  [경고] 서버 URL을 찾을 수 없어 Wiping PDF 생성을 건너뜁니다.")
 
     print("\n시작 단계가 완료되었습니다.")
 
