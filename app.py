@@ -2,7 +2,8 @@ from flask import Flask, jsonify, request, send_file
 from datetime import datetime
 import os
 import platform
-from io import BytesIO
+import re
+from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import A4
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
@@ -60,6 +61,12 @@ except (FileNotFoundError, IOError) as e:
 # 유틸리티
 # ---------------------------------------------------------------------------
 
+def _safe_filename_part(value, default: str) -> str:
+    cleaned = re.sub(r'[\\/:*?"<>|]+', '_', str(value or '').strip())
+    cleaned = cleaned.replace('..', '_').strip('. ')
+    return cleaned or default
+
+
 def get_pdf_path(data: dict, base_path: str, time_key: str = 'end_time', suffix: str = ''):
     """저장할 PDF 디렉터리와 파일명을 반환합니다.
     
@@ -76,13 +83,19 @@ def get_pdf_path(data: dict, base_path: str, time_key: str = 'end_time', suffix:
         return None, None
 
     ref_time = datetime.fromisoformat(time_str)
-    pc_model = data.get('pc_model', 'UnknownModel')
+    pc_model = _safe_filename_part(data.get('pc_model'), 'UnknownModel')
+    pc_serial_safe = _safe_filename_part(pc_serial, 'UNKNOWN')
 
     # 예: Certificates/2026/07/
     date_path = ref_time.strftime('%Y/%m')
-    filename = f"{ref_time.strftime('%Y-%m-%d-%H-%M')}_{pc_model}_{pc_serial}{suffix}.pdf"
+    filename = f"{ref_time.strftime('%Y-%m-%d-%H-%M')}_{pc_model}_{pc_serial_safe}{suffix}.pdf"
 
-    return os.path.join(base_path, date_path), filename
+    target_dir = os.path.abspath(os.path.join(base_path, date_path))
+    base_abs = os.path.abspath(base_path)
+    if not (target_dir == base_abs or target_dir.startswith(base_abs + os.sep)):
+        raise ValueError("Invalid PDF directory path.")
+
+    return target_dir, filename
 
 
 def get_certificate_texts() -> dict:
@@ -199,9 +212,9 @@ def generate_pdf_certificate(data: dict, status: str = 'completed') -> str:
     # ── 자산 정보 & 삭제 상세 ────────────────────────────────────────────────
     top_data = [
         [Paragraph(f'<b>{texts["asset_info"]}</b>',     styles['LeftBold']), ''],
-        [texts['pc_manufacturer'], Paragraph(data.get('pc_manufacturer', 'N/A'), styles['Left'])],
-        [texts['pc_model'],        Paragraph(data.get('pc_model',        'N/A'), styles['Left'])],
-        [texts['pc_serial'],       Paragraph(data.get('pc_serial',       'N/A'), styles['Left'])],
+        [texts['pc_manufacturer'], Paragraph(escape(str(data.get('pc_manufacturer') or 'N/A')), styles['Left'])],
+        [texts['pc_model'],        Paragraph(escape(str(data.get('pc_model')        or 'N/A')), styles['Left'])],
+        [texts['pc_serial'],       Paragraph(escape(str(data.get('pc_serial')       or 'N/A')), styles['Left'])],
         ['', ''],
         [Paragraph(f'<b>{texts["erasure_details"]}</b>', styles['LeftBold']), ''],
         [texts['wipe_method'],         data.get('wipe_method', 'N/A')],
@@ -236,8 +249,8 @@ def generate_pdf_certificate(data: dict, status: str = 'completed') -> str:
 
     bottom_data = [
         [Paragraph(f'<b>{texts["disk_info"]}</b>', styles['LeftBold']), ''],
-        [texts['disk_model'],  Paragraph(data.get('disk_model',  'N/A'), styles['Left'])],
-        [texts['disk_serial'], Paragraph(data.get('disk_serial', 'N/A'), styles['Left'])],
+        [texts['disk_model'],  Paragraph(escape(str(data.get('disk_model')  or 'N/A')), styles['Left'])],
+        [texts['disk_serial'], Paragraph(escape(str(data.get('disk_serial') or 'N/A')), styles['Left'])],
         [texts['start_time'],  start_time.strftime('%Y-%m-%d %H:%M:%S')],
         [texts['end_time'],    end_time_display],
         [texts['duration'],    duration_display],
@@ -335,6 +348,8 @@ def start_certificate():
             'message': f"Wiping certificate for {data['pc_serial']} created.",
             'path':    filepath,
         }), 200
+    except ValueError as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 400
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -364,7 +379,10 @@ def delete_wiping_certificate():
     if missing:
         return jsonify({'error': f'Missing required fields: {missing}'}), 400
 
-    directory, filename = get_pdf_path(data, PDF_SAVE_PATH, time_key='start_time', suffix='_wiping')
+    try:
+        directory, filename = get_pdf_path(data, PDF_SAVE_PATH, time_key='start_time', suffix='_wiping')
+    except ValueError as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 400
     if not directory or not filename:
         return jsonify({'error': 'Could not determine wiping PDF path.'}), 400
 
@@ -419,6 +437,8 @@ def create_certificate():
             'message': f"Certificate for {data['pc_serial']} created.",
             'path':    filepath,
         }), 200
+    except ValueError as e:
+        return jsonify({'status': 'error', 'message': str(e)}), 400
     except Exception as e:
         import traceback
         traceback.print_exc()
