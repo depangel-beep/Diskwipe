@@ -1,6 +1,8 @@
 import os
+import sys
 import tempfile
 import unittest
+from unittest.mock import MagicMock, patch
 
 import app as diskwipe_app
 
@@ -67,6 +69,43 @@ class CertificateApiTest(unittest.TestCase):
         for endpoint in ('/api/start_certificate', '/api/delete_wiping_certificate'):
             res = self.client.post(endpoint, json=payload)
             self.assertEqual(res.status_code, 400)
+
+    def test_load_config_prompts_and_reloads(self):
+        cfg_path = os.path.join(self.tmpdir.name, 'config.xml')
+        with patch('builtins.input', side_effect=['Acme & Co', 'IT Infra']):
+            company, dept = diskwipe_app.load_config(cfg_path, allow_prompt=True)
+        self.assertEqual((company, dept), ('Acme & Co', 'IT Infra'))
+        self.assertTrue(os.path.exists(cfg_path))
+
+        # 저장된 config.xml에서 다시 읽는지 확인
+        self.assertEqual(diskwipe_app.load_config(cfg_path, allow_prompt=False), ('Acme & Co', 'IT Infra'))
+
+    def test_s3_upload_and_delete(self):
+        fake_s3 = MagicMock()
+        fake_boto3 = MagicMock()
+        fake_boto3.client.return_value = fake_s3
+
+        payload = {
+            "pc_serial": "S3_SN_1",
+            "pc_model": "ModelS3",
+            "start_time": "2026-12-12T10:00:00",
+            "end_time": "2026-12-12T10:30:00",
+        }
+        with patch.dict(os.environ, {"S3_BUCKET": "my-wipe-bucket", "S3_PREFIX": "certs"}):
+            with patch.dict(sys.modules, {"boto3": fake_boto3}):
+                res1 = self.client.post('/api/start_certificate', json=payload)
+                self.assertEqual(res1.status_code, 200)
+                fake_s3.upload_file.assert_called_once()
+                _, bucket, key = fake_s3.upload_file.call_args[0]
+                self.assertEqual(bucket, "my-wipe-bucket")
+                self.assertEqual(key, "certs/2026/12/2026-12-12-10-00_ModelS3_S3_SN_1_wiping.pdf")
+
+                res2 = self.client.post('/api/delete_wiping_certificate', json=payload)
+                self.assertEqual(res2.status_code, 200)
+                fake_s3.delete_object.assert_called_once_with(
+                    Bucket="my-wipe-bucket",
+                    Key="certs/2026/12/2026-12-12-10-00_ModelS3_S3_SN_1_wiping.pdf",
+                )
 
 
 if __name__ == '__main__':

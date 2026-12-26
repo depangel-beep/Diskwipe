@@ -4,3 +4,10 @@ __pycache__/
 venv/
 Certificates/
 session.json
+.env
+graphify-out/
+pxe/tftpboot/*.efi
+pxe/http/sanitize/vmlinuz
+pxe/http/sanitize/initrd.img
+pxe/http/sanitize/*.iso
+pxe/http/sanitize/debs/

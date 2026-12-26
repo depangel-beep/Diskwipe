@@ -1,0 +1,17 @@
+{
+	auto_https off
+	admin off
+}
+
+:80 {
+	# Ubuntu 24.04 서명 커널 / 초경량 initrd.img / wipe.sh 정적 배포
+	handle_path /sanitize/* {
+		root * /srv/sanitize
+		file_server
+	}
+
+	# 인증서 PDF 생성 API 리버스 프록시
+	handle {
+		reverse_proxy api:80
+	}
+}

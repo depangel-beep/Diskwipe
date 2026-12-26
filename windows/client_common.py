@@ -22,7 +22,7 @@ def get_server_url():
         if not os.path.exists(config_path):
             print("[오류] 'server.ini' 파일을 찾을 수 없습니다.")
             print("       실행 파일과 같은 경로에 다음 내용으로 파일을 생성해주세요:")
-            print("       [server]\n       url = http://your-server-ip:5000")
+            print("       [server]\n       url = http://your-server-ip")
             return None
 
         config.read(config_path, encoding='utf-8')

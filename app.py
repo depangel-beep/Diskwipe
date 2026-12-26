@@ -1,12 +1,11 @@
 from flask import Flask, jsonify, request, send_file
 from datetime import datetime
 import os
-import platform
 import re
+import sys
+import xml.etree.ElementTree as ET
 from xml.sax.saxutils import escape
 from reportlab.lib.pagesizes import A4
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, Image, HRFlowable
 from reportlab.graphics.shapes import Drawing, Line
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
@@ -21,41 +20,47 @@ app = Flask(__name__)
 APP_ROOT = os.path.dirname(os.path.abspath(__file__))
 PDF_SAVE_PATH = os.path.join(APP_ROOT, 'Certificates')
 STATIC_PATH = os.path.join(APP_ROOT, 'static')
+CONFIG_PATH = os.path.join(APP_ROOT, 'config.xml')
 
-COMPANY_NAME = 'Coupang Fulfilment Service'
-DEPARTMENT_NAME = 'Technical Support'
+DEFAULT_COMPANY = 'Coupang Fulfilment Service'
+DEFAULT_DEPARTMENT = 'Technical Support'
 LOGO_FILENAME = 'logo.png'
+FONT_NAME = 'Helvetica'
 
-# ---------------------------------------------------------------------------
-# 한글 폰트 등록 (Windows 서버 환경)
-# ---------------------------------------------------------------------------
-FONT_NAME = 'Helvetica'  # 기본값 — 폰트 등록 실패 시 사용
 
-try:
-    if platform.system() == 'Windows':
-        font_candidates = [
-            (r'C:\Windows\Fonts\NanumGothic.ttf', 'NanumGothic'),
-            (r'C:\Windows\Fonts\malgun.ttf',       'MalgunGothic'),
-            (r'C:\Windows\Fonts\gulim.ttc',         'Gulim'),
-        ]
-        for font_path, font_name in font_candidates:
-            if os.path.exists(font_path):
-                pdfmetrics.registerFont(TTFont(font_name, font_path))
-                FONT_NAME = font_name
-                print(f"[Font] Registered: {font_name} from {font_path}")
-                break
-        else:
-            raise FileNotFoundError("No Korean fonts found in C:\\Windows\\Fonts\\")
-    else:
-        # Linux / 개발 환경 (macOS 등)
-        nanum_path = '/usr/share/fonts/truetype/nanum/NanumGothic.ttf'
-        if os.path.exists(nanum_path):
-            pdfmetrics.registerFont(TTFont('NanumGothic', nanum_path))
-            FONT_NAME = 'NanumGothic'
-        else:
-            raise FileNotFoundError(f"NanumGothic not found at {nanum_path}")
-except (FileNotFoundError, IOError) as e:
-    print(f"[Font] Warning: {e}. PDF will use Helvetica (no Korean support).")
+def load_config(config_path: str = CONFIG_PATH, allow_prompt: bool | None = None) -> tuple[str, str]:
+    """config.xml에서 회사명/부서명을 읽고, 없으면 대화형 환경에서 입력받아 저장합니다."""
+    if os.path.exists(config_path):
+        try:
+            root = ET.parse(config_path).getroot()
+            company = (root.findtext('company') or '').strip() or DEFAULT_COMPANY
+            department = (root.findtext('department') or '').strip() or DEFAULT_DEPARTMENT
+            return company, department
+        except ET.ParseError as e:
+            print(f"[Config] Warning: Failed to parse {config_path} ({e}). Using defaults.")
+            return DEFAULT_COMPANY, DEFAULT_DEPARTMENT
+
+    if allow_prompt is None:
+        allow_prompt = sys.stdin.isatty()
+
+    if not allow_prompt:
+        print(f"[Config] {config_path} not found. Using defaults in non-interactive mode.")
+        return DEFAULT_COMPANY, DEFAULT_DEPARTMENT
+
+    print(f"[Config] '{os.path.basename(config_path)}' not found. Enter certificate settings:")
+    company = input(f"Company [{DEFAULT_COMPANY}]: ").strip() or DEFAULT_COMPANY
+    department = input(f"Department [{DEFAULT_DEPARTMENT}]: ").strip() or DEFAULT_DEPARTMENT
+
+    root = ET.Element('config')
+    ET.SubElement(root, 'company').text = company
+    ET.SubElement(root, 'department').text = department
+    ET.indent(root, space='  ')
+    ET.ElementTree(root).write(config_path, encoding='utf-8', xml_declaration=True)
+    print(f"[Config] Saved: {config_path}")
+    return company, department
+
+
+COMPANY_NAME, DEPARTMENT_NAME = load_config(allow_prompt=False)
 
 # ---------------------------------------------------------------------------
 # 유틸리티
@@ -100,7 +105,7 @@ def get_pdf_path(data: dict, base_path: str, time_key: str = 'end_time', suffix:
 
 def get_certificate_texts() -> dict:
     return {
-        'title':               'Certificate of Data Erasure(데이터 삭제 증명서)',
+        'title':               'Certificate of Data Erasure',
         'cert_id':             'Certificate ID',
         'issue_date':          'Issue Date',
         'asset_info':          'Asset Information',
@@ -178,7 +183,7 @@ def generate_pdf_certificate(data: dict, status: str = 'completed') -> str:
 
     # ── Header (Wiping: 주황 배경 / Completed: 파란 배경) ───────────────────
     header_color = colors.HexColor('#7B3F00') if is_wiping else colors.HexColor('#002060')
-    header_label = texts['title'] if not is_wiping else 'Disk Wipe In Progress(데이터 삭제 진행 중)'
+    header_label = texts['title'] if not is_wiping else 'Disk Wipe In Progress'
     header_para = Paragraph(
         f"<para leading=20><font name='{FONT_NAME}' size=15 color=white>"
         f"{header_label}</font></para>",
@@ -278,7 +283,7 @@ def generate_pdf_certificate(data: dict, status: str = 'completed') -> str:
     # ── 푸터: 서명란 ────────────────────────────────────────────────────────────
     sig_drawing = Drawing(2.5 * inch, 1)
     sig_drawing.add(Line(0, 0, 2.5 * inch, 0, strokeColor=colors.black, strokeWidth=0.5))
-    story.append(Paragraph(f"{DEPARTMENT_NAME}팀", styles['Right']))
+    story.append(Paragraph(escape(f"{DEPARTMENT_NAME} Team"), styles['Right']))
     story.append(Spacer(1, 0.4 * inch))
     story.append(sig_drawing)
     story.append(Paragraph(texts['signature'], styles['Right']))
@@ -296,9 +301,9 @@ def generate_pdf_certificate(data: dict, status: str = 'completed') -> str:
             story.append(logo)
         except Exception as e:
             print(f"[PDF] Warning: Could not load logo — {e}")
-            story.append(Paragraph(COMPANY_NAME, styles['Center']))
+            story.append(Paragraph(escape(COMPANY_NAME), styles['Center']))
     else:
-        story.append(Paragraph(COMPANY_NAME, styles['Center']))
+        story.append(Paragraph(escape(COMPANY_NAME), styles['Center']))
 
     doc.build(story)
 
@@ -307,7 +312,43 @@ def generate_pdf_certificate(data: dict, status: str = 'completed') -> str:
     else:
         raise RuntimeError(f"PDF build succeeded but file not found at {filepath}")
 
+    _upload_to_s3(filepath)
     return filepath
+
+
+def _s3_key_for(filepath: str) -> str:
+    rel = os.path.relpath(filepath, PDF_SAVE_PATH).replace(os.sep, '/')
+    prefix = os.environ.get('S3_PREFIX', '').strip('/')
+    return f"{prefix}/{rel}" if prefix else rel
+
+
+def _upload_to_s3(filepath: str) -> None:
+    bucket = os.environ.get('S3_BUCKET', '').strip()
+    if not bucket:
+        return
+    import boto3
+    key = _s3_key_for(filepath)
+    try:
+        boto3.client('s3').upload_file(
+            filepath, bucket, key,
+            ExtraArgs={'ContentType': 'application/pdf'}
+        )
+        print(f"[S3] Uploaded: s3://{bucket}/{key}")
+    except Exception as e:
+        print(f"[S3] Warning: Upload failed for s3://{bucket}/{key} — {e}")
+
+
+def _delete_from_s3(filepath: str) -> None:
+    bucket = os.environ.get('S3_BUCKET', '').strip()
+    if not bucket:
+        return
+    import boto3
+    key = _s3_key_for(filepath)
+    try:
+        boto3.client('s3').delete_object(Bucket=bucket, Key=key)
+        print(f"[S3] Deleted: s3://{bucket}/{key}")
+    except Exception as e:
+        print(f"[S3] Warning: Delete failed for s3://{bucket}/{key} — {e}")
 
 # ---------------------------------------------------------------------------
 # API 엔드포인트
@@ -398,6 +439,7 @@ def delete_wiping_certificate():
     try:
         os.remove(filepath)
         print(f"[PDF] Deleted wiping certificate: {filepath}")
+        _delete_from_s3(filepath)
         return jsonify({
             'status':  'success',
             'message': f"Wiping certificate for {data['pc_serial']} deleted.",
@@ -450,4 +492,5 @@ def create_certificate():
 # ---------------------------------------------------------------------------
 
 if __name__ == '__main__':
-    app.run(host='0.0.0.0', port=5000, debug=False)
+    COMPANY_NAME, DEPARTMENT_NAME = load_config(allow_prompt=sys.stdin.isatty())
+    app.run(host='0.0.0.0', port=80, debug=False)

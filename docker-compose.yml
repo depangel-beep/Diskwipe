@@ -1,0 +1,38 @@
+services:
+  api:
+    build: .
+    container_name: diskwipe-api
+    restart: unless-stopped
+    environment:
+      - S3_BUCKET=${S3_BUCKET:-}
+      - S3_PREFIX=${S3_PREFIX:-}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
+      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-ap-northeast-2}
+    volumes:
+      - ./Certificates:/app/Certificates
+
+  web:
+    image: caddy:2-alpine
+    container_name: diskwipe-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "192.168.10.10:80:80"
+    volumes:
+      - ./pxe/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./pxe/http:/srv:ro
+
+  pxe:
+    build:
+      context: ./pxe
+      dockerfile: Dockerfile.dnsmasq
+    container_name: diskwipe-pxe
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    volumes:
+      - ./pxe/dnsmasq.conf:/etc/dnsmasq.conf:ro
+      - ./pxe/tftpboot:/tftpboot:ro
