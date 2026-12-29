@@ -22,14 +22,14 @@ TFTP_DIR="${SCRIPT_DIR}/tftpboot"
 HTTP_DIR="${SCRIPT_DIR}/http/sanitize"
 SERVER_URL="${SERVER_URL:-http://192.168.10.10}"
 
-echo "[1/6] 필수 패키지 설치 확인..."
+echo "[1/6] Installing required packages..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq \
     shim-signed grub-efi-amd64-signed \
     busybox-static nvme-cli dmidecode curl jq kmod cpio zstd gzip
 
-echo "[2/6] Secure Boot 부트로더(shim, grub) 배치..."
+echo "[2/6] Copying Secure Boot bootloaders (shim, grub)..."
 mkdir -p "${TFTP_DIR}" "${HTTP_DIR}"
 cp /usr/lib/shim/shimx64.efi.signed "${TFTP_DIR}/bootx64.efi"
 cp /usr/lib/grub/x86_64-efi-signed/grubnetx64.efi.signed "${TFTP_DIR}/grubx64.efi"
@@ -39,11 +39,11 @@ KVER="${KVER:-$(uname -r)}"
 VMLINUZ="/boot/vmlinuz-${KVER}"
 MOD_SRC="/lib/modules/${KVER}"
 if [ ! -f "${VMLINUZ}" ] || [ ! -d "${MOD_SRC}" ]; then
-    echo "[ERROR] 커널(${VMLINUZ}) 또는 모듈(${MOD_SRC})을 찾을 수 없습니다." >&2
+    echo "[ERROR] Kernel (${VMLINUZ}) or modules (${MOD_SRC}) not found." >&2
     exit 1
 fi
 
-echo "[3/6] 서명 커널 복사 (${KVER})..."
+echo "[3/6] Copying signed kernel (${KVER})..."
 cp "${VMLINUZ}" "${HTTP_DIR}/vmlinuz"
 chmod 644 "${HTTP_DIR}/vmlinuz"
 
@@ -52,7 +52,7 @@ trap 'rm -rf "${WORK}"' EXIT
 
 mkdir -p "${WORK}"/{bin,sbin,usr/bin,usr/sbin,etc,proc,sys,dev,tmp,run,lib,lib64}
 
-echo "[4/6] 바이너리 및 공유 라이브러리 복사..."
+echo "[4/6] Copying binaries and shared libraries..."
 copy_bin_with_libs() {
     local bin_path="$1"
     local dest_path="${2:-${bin_path}}"
@@ -61,7 +61,7 @@ copy_bin_with_libs() {
     cp -L "${bin_path}" "${target}"
     chmod 755 "${target}"
 
-    ldd "${bin_path}" 2>/dev/null | awk '
+    (ldd "${bin_path}" 2>/dev/null || true) | awk '
         /=> \// { print $3 }
         /^\t\// { print $1 }
     ' | while read -r lib; do
@@ -103,7 +103,7 @@ cat > "${WORK}/etc/group" << 'EOF'
 root:x:0:
 EOF
 
-echo "[5/6] 커널 모듈(NVMe, Ethernet, USB-Ethernet, HID) 및 의존성 복사..."
+echo "[5/6] Copying kernel modules (NVMe, Ethernet, USB-Ethernet, HID)..."
 MOD_DST="${WORK}/lib/modules/${KVER}"
 mkdir -p "${MOD_DST}"
 for meta in modules.order modules.builtin modules.builtin.modinfo modules.softdep; do
@@ -170,7 +170,7 @@ for rel in sorted(selected):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copy2(src, dst)
 
-print(f"    -> 복사된 커널 모듈 수: {len(selected)}")
+print(f"    -> Copied kernel modules: {len(selected)}")
 PYEOF
 
 depmod -b "${WORK}" "${KVER}"
@@ -269,7 +269,7 @@ while true; do sleep 60; done
 EOF
 chmod 755 "${WORK}/init"
 
-echo "[6/6] initrd.img 패키징 중 (gzip)..."
+echo "[6/6] Packaging initrd.img (gzip)..."
 OUT_INITRD="${HTTP_DIR}/initrd.img"
 (
     cd "${WORK}"
@@ -280,6 +280,6 @@ chmod 644 "${OUT_INITRD}"
 
 echo ""
 echo "=========================================================="
-echo "  빌드 완료!"
+echo "  Build complete!"
 ls -lh "${TFTP_DIR}/bootx64.efi" "${TFTP_DIR}/grubx64.efi" "${HTTP_DIR}/vmlinuz" "${OUT_INITRD}"
 echo "=========================================================="
