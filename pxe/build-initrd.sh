@@ -53,13 +53,6 @@ trap 'rm -rf "${WORK}"' EXIT
 mkdir -p "${WORK}"/{bin,sbin,usr/bin,usr/sbin,etc,proc,sys,dev,tmp,run,lib,lib64}
 
 echo "[4/6] 바이너리 및 공유 라이브러리 복사..."
-cp /bin/busybox "${WORK}/bin/busybox"
-chmod 755 "${WORK}/bin/busybox"
-# BusyBox 애플릿 심볼릭 링크 생성 (modprobe는 kmod 바이너리를 쓰므로 제외 후 덮어씀)
-for cmd in $(/bin/busybox --list); do
-    ln -sf /bin/busybox "${WORK}/bin/${cmd}"
-done
-
 copy_bin_with_libs() {
     local bin_path="$1"
     local dest_path="${2:-${bin_path}}"
@@ -80,6 +73,13 @@ copy_bin_with_libs() {
         fi
     done
 }
+
+copy_bin_with_libs /bin/busybox /bin/busybox
+# BusyBox 애플릿 심볼릭 링크 생성 (modprobe는 kmod 바이너리를 쓰므로 제외 후 덮어씀)
+for cmd in $(/bin/busybox --list); do
+    ln -sf /bin/busybox "${WORK}/bin/${cmd}"
+done
+ln -sf /bin/busybox "${WORK}/bin/sh"
 
 # kmod (Ubuntu 24.04 .ko.zst 압축 모듈 로드용)
 KMOD_BIN="$(command -v kmod)"
@@ -269,12 +269,13 @@ while true; do sleep 60; done
 EOF
 chmod 755 "${WORK}/init"
 
-echo "[6/6] initrd.img 패키징 중..."
+echo "[6/6] initrd.img 패키징 중 (gzip)..."
 OUT_INITRD="${HTTP_DIR}/initrd.img"
 (
     cd "${WORK}"
-    find . -print0 | cpio --null -ov --format=newc 2>/dev/null | zstd -T0 -19 -q -o "${OUT_INITRD}"
+    find . -print0 | cpio --null -ov --format=newc 2>/dev/null | gzip -9 > "${OUT_INITRD}"
 )
+gzip -t "${OUT_INITRD}"
 chmod 644 "${OUT_INITRD}"
 
 echo ""
