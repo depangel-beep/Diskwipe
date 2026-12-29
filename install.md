@@ -18,6 +18,18 @@
 
 `api`(Flask + Gunicorn), `web`(Caddy), `pxe`(dnsmasq DHCP/TFTP) 3개 컨테이너를 한 번에 띄우는 표준 구성입니다.
 
+### ⚡ 원클릭 자동 설치 (권장)
+Ubuntu 24.04 서버에 저장소를 받은 뒤 `install.sh`를 실행하면 **유선 NIC 감지 → Netplan 고정 IP(`ignore-carrier: true`) → UFW 방화벽 → Docker 설치 → `dnsmasq.conf` 수정 → PXE 이미지 빌드 → Docker 기동 및 헬스체크**까지 한 번에 완료됩니다.
+
+```bash
+sudo apt update && sudo apt install -y git
+git clone <저장소-URL> /opt/diskwipe
+cd /opt/diskwipe
+sudo ./install.sh
+```
+
+> 아래 1.1~1.4절은 수동 설치하거나 개별 설정을 직접 변경할 때 참고하세요.
+
 ### 1.1 OS 및 네트워크 설정 (유선 LAN + WiFi / 이중 NIC)
 - **권장 OS**: Ubuntu Server 24.04 LTS (`Ubuntu Server (minimized)` 최소 설치 가능, 테스트 서버 예: Dell Latitude 5520 내장 유선 LAN + 내장 WiFi)
   - 최소 설치 시 설치 마법사에서 **내장 WiFi 연결** 및 **Install OpenSSH server** 체크 권장
@@ -44,6 +56,7 @@
          addresses:
            - 192.168.10.10/24
          optional: true          # 케이블 미연결 시 부팅 지연 방지
+         ignore-carrier: true    # 케이블 미연결 시에도 고정 IP 유지 (80 포트 바인딩)
      wifis:
        wlp0s20f3:                # 실제 내장 WiFi 이름으로 변경 (Ubuntu Server 시 wpasupplicant 필요)
          dhcp4: yes
@@ -74,19 +87,9 @@
 ### 1.2 Docker Engine 및 Docker Compose 설치
 ```bash
 sudo apt update
-sudo apt install -y ca-certificates curl gnupg
-sudo install -m 0755 -d /etc/apt/keyrings
-curl -fsSL https://download.docker.com/linux/ubuntu/gpg | sudo gpg --dearmor -o /etc/apt/keyrings/docker.gpg
-sudo chmod a+r /etc/apt/keyrings/docker.gpg
-
-echo \
-  "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] \
-  https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | \
-  sudo tee /etc/apt/sources.list.d/docker.list > /dev/null
-
-sudo apt update
-sudo apt install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin
-sudo usermod -aG docker $USER
+sudo apt install -y docker.io docker-compose-v2
+sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"
 # 재로그인 후 확인
 docker compose version
 ```
