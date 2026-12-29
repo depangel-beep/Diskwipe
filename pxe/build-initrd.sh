@@ -75,8 +75,9 @@ copy_bin_with_libs() {
 }
 
 copy_bin_with_libs /bin/busybox /bin/busybox
-# BusyBox 애플릿 심볼릭 링크 생성 (modprobe는 kmod 바이너리를 쓰므로 제외 후 덮어씀)
+# BusyBox 애플릿 심볼릭 링크 생성 (busybox 자체를 덮어쓰지 않도록 제외)
 for cmd in $(/bin/busybox --list); do
+    [ "${cmd}" = "busybox" ] && continue
     ln -sf /bin/busybox "${WORK}/bin/${cmd}"
 done
 ln -sf /bin/busybox "${WORK}/bin/sh"
@@ -269,7 +270,9 @@ while true; do sleep 60; done
 EOF
 chmod 755 "${WORK}/init"
 
-echo "[6/6] Packaging initrd.img (gzip)..."
+echo "[6/6] Verifying rootfs and packaging initrd.img (gzip)..."
+chmod 755 "${WORK}"
+chroot "${WORK}" /bin/sh -c 'nvme --version >/dev/null && jq --version >/dev/null && curl --version >/dev/null && dmidecode --version >/dev/null'
 OUT_INITRD="${HTTP_DIR}/initrd.img"
 (
     cd "${WORK}"
