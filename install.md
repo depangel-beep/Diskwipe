@@ -19,7 +19,13 @@
 `api`(Flask + Gunicorn), `web`(Caddy), `pxe`(dnsmasq DHCP/TFTP) 3개 컨테이너를 한 번에 띄우는 표준 구성입니다.
 
 ### ⚡ 원클릭 자동 설치 (권장)
-Ubuntu 24.04 서버에 저장소를 받은 뒤 `install.sh`를 실행하면 **유선 NIC 감지 → Netplan 고정 IP(`ignore-carrier: true`) → UFW 방화벽 → Docker 설치 → `dnsmasq.conf` 수정 → PXE 이미지 빌드 → Docker 기동 및 헬스체크**까지 한 번에 완료됩니다.
+Ubuntu 24.04 서버에 저장소를 받은 뒤 `install.sh`를 실행하면 아래 과정이 대화형으로 한 번에 완료됩니다.
+
+- **유선 LAN / WiFi 자동 감지**: 물리 유선 NIC가 1개면 입력 없이 `192.168.10.10/24` 고정 IP(`ignore-carrier: true`) 및 `pxe/dnsmasq.conf`에 자동 반영
+- **WiFi Netplan 자동 설정**: SSID / 비밀번호(복수 등록 가능)를 입력받아 `/etc/netplan/01-diskwipe.yaml`에 자동 반영 및 연결
+- **인증서 회사 / 부서 설정**: `Company` / `Department`를 입력받아 `config.xml` 자동 생성 (`docker-compose.yml`에 마운트되어 컨테이너에 즉시 반영)
+- **AWS S3 자동 설정**: 사용 여부(`y/N`) 선택 시 `S3_BUCKET`, `S3_PREFIX`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`을 입력받아 `.env` 자동 생성 및 설치 완료 후 S3 Put/Delete 자동 검증
+- **방화벽 · Docker · PXE 이미지 빌드 · 기동**: UFW 격리 규칙, Docker 설치, `build-initrd.sh` 빌드, `docker compose up -d --build` 및 헬스체크까지 자동 수행
 
 ```bash
 sudo apt update && sudo apt install -y git
@@ -119,7 +125,7 @@ cd /opt/diskwipe
      <department>Technical Support</department>
    </config>
    ```
-   > **Docker 볼륨 마운트**: 커스텀 `config.xml`을 Docker 컨테이너에 반영하려면 `docker-compose.yml`의 `api.volumes`에 `- ./config.xml:/app/config.xml:ro`를 추가하세요.
+   > `docker-compose.yml`에 `./config.xml:/app/config.xml:ro`가 기본 마운트되어 있어 컨테이너 재빌드 없이 바로 반영됩니다.
 
 3. **AWS S3 연동 설정 (`.env`, 선택)**:
    - **S3 버킷 권장 설정**: 범용 버킷 / 리전 `ap-northeast-2` / ACL 비활성화 / **모든 퍼블릭 액세스 차단** / 버전 관리 비활성화 / 기본 암호화 `SSE-S3`

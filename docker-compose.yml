@@ -11,6 +11,7 @@ services:
       - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-ap-northeast-2}
     volumes:
       - ./Certificates:/app/Certificates
+      - ./config.xml:/app/config.xml:ro
 
   web:
     image: caddy:2-alpine

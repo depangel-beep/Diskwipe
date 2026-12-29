@@ -30,7 +30,7 @@ FONT_NAME = 'Helvetica'
 
 def load_config(config_path: str = CONFIG_PATH, allow_prompt: bool | None = None) -> tuple[str, str]:
     """config.xml에서 회사명/부서명을 읽고, 없으면 대화형 환경에서 입력받아 저장합니다."""
-    if os.path.exists(config_path):
+    if os.path.isfile(config_path):
         try:
             root = ET.parse(config_path).getroot()
             company = (root.findtext('company') or '').strip() or DEFAULT_COMPANY
