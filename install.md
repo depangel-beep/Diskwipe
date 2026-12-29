@@ -1,7 +1,7 @@
 # Diskwipe 설치 및 클라이언트 이미지 제작 가이드
 
 이 문서는 **Diskwipe 서버 설치 방법**과 **클라이언트 부팅 이미지 제작 및 배치 방법**을 다룹니다.  
-구축 완료 후 단계별 점검은 [checklist.md](checklist.md)를 참고하세요.
+아키텍처 다이어그램은 [architecture.pdf](architecture.pdf), 구축 완료 후 단계별 점검은 [checklist.md](checklist.md)를 참고하세요.
 
 ---
 
@@ -23,7 +23,8 @@ Ubuntu 24.04 서버에 저장소를 받은 뒤 `install.sh`를 실행하면 **�
 
 ```bash
 sudo apt update && sudo apt install -y git
-git clone <저장소-URL> /opt/diskwipe
+sudo git clone https://github.com/depangel-beep/Diskwipe.git /opt/diskwipe
+sudo chown -R "$USER:$USER" /opt/diskwipe
 cd /opt/diskwipe
 sudo ./install.sh
 ```
@@ -44,9 +45,10 @@ sudo ./install.sh
 1. 유선 LAN / WiFi 인터페이스명 확인:
    ```bash
    ip -br a
-   # 예시: 유선 LAN = enp0s31f6, 내장 WiFi = wlp0s20f3
+   # 예시: 유선 LAN = enp0s31f6, 내장 WiFi = wlp2s0 (또는 wlp0s20f3)
    ```
-2. Netplan 고정 IP 설정 예시 (`/etc/netplan/01-diskwipe.yaml`):
+2. Netplan 고정 IP 및 WiFi 설정 예시 (`/etc/netplan/01-diskwipe.yaml`, 복수 SSID 등록 가능):
+   > 최소 설치(`minimized`)에서 `nano`/`vim`이 없다면 `sudo tee /etc/netplan/01-diskwipe.yaml > /dev/null << 'EOF'`로 바로 작성할 수 있습니다.
    ```yaml
    network:
      version: 2
@@ -58,14 +60,18 @@ sudo ./install.sh
          optional: true          # 케이블 미연결 시 부팅 지연 방지
          ignore-carrier: true    # 케이블 미연결 시에도 고정 IP 유지 (80 포트 바인딩)
      wifis:
-       wlp0s20f3:                # 실제 내장 WiFi 이름으로 변경 (Ubuntu Server 시 wpasupplicant 필요)
+       wlp2s0:                   # ip -br a 로 확인한 실제 내장 WiFi 이름으로 변경
          dhcp4: yes
          optional: true
          access-points:
-           "와이파이_SSID":
-             password: "와이파이_비밀번호"
+           "회사_와이파이_SSID":
+             password: "비밀번호"
+           "보조_와이파이_SSID":
+             password: "비밀번호"
    ```
    ```bash
+   sudo chmod 600 /etc/netplan/01-diskwipe.yaml
+   sudo rfkill unblock wifi
    sudo netplan apply
    ```
    > 노트북을 테스트 서버로 쓰는 경우 `/etc/systemd/logind.conf`에서 `HandleLidSwitch=ignore` 설정 후 `sudo systemctl restart systemd-logind` 하면 덮개를 닫아도 절전되지 않습니다.
@@ -96,7 +102,8 @@ docker compose version
 
 ### 1.3 프로젝트 배치 및 설정
 ```bash
-git clone <저장소-URL> /opt/diskwipe
+sudo git clone https://github.com/depangel-beep/Diskwipe.git /opt/diskwipe
+sudo chown -R "$USER:$USER" /opt/diskwipe
 cd /opt/diskwipe
 ```
 
@@ -115,14 +122,29 @@ cd /opt/diskwipe
    > **Docker 볼륨 마운트**: 커스텀 `config.xml`을 Docker 컨테이너에 반영하려면 `docker-compose.yml`의 `api.volumes`에 `- ./config.xml:/app/config.xml:ro`를 추가하세요.
 
 3. **AWS S3 연동 설정 (`.env`, 선택)**:
-   `docker-compose.yml`과 같은 폴더에 `.env` 파일을 생성합니다. (`S3_BUCKET`을 비우면 로컬 `Certificates/`에만 저장)
-   ```ini
-   S3_BUCKET=your-bucket-name
-   S3_PREFIX=certificates
-   AWS_ACCESS_KEY_ID=AKIA...
-   AWS_SECRET_ACCESS_KEY=...
-   AWS_DEFAULT_REGION=ap-northeast-2
-   ```
+   - **S3 버킷 권장 설정**: 범용 버킷 / 리전 `ap-northeast-2` / ACL 비활성화 / **모든 퍼블릭 액세스 차단** / 버전 관리 비활성화 / 기본 암호화 `SSE-S3`
+   - **IAM 최소 권한 정책** (전용 업로더 사용자):
+     ```json
+     {
+       "Version": "2012-10-17",
+       "Statement": [
+         {
+           "Effect": "Allow",
+           "Action": ["s3:PutObject", "s3:DeleteObject"],
+           "Resource": "arn:aws:s3:::<버킷이름>/*"
+         }
+       ]
+     }
+     ```
+   - `docker-compose.yml`과 같은 폴더에 `.env` 파일 생성 (컨테이너 내 `boto3`가 직접 업로드하므로 호스트에 AWS CLI 설치 불필요):
+     ```ini
+     S3_BUCKET=your-bucket-name
+     S3_PREFIX=certificates
+     AWS_ACCESS_KEY_ID=AKIA...
+     AWS_SECRET_ACCESS_KEY=...
+     AWS_DEFAULT_REGION=ap-northeast-2
+     ```
+   > `.env`를 생성하거나 수정한 뒤에는 `docker compose restart`가 아니라 반드시 `docker compose up -d`로 컨테이너를 재생성해야 반영됩니다.
 
 4. **클라이언트 부팅 이미지 생성**:
    컨테이너 실행 전 [3절](#3-클라이언트-이미지-제작-ubuntu-2404-초경량-secure-boot-pxe)의 `sudo ./pxe/build-initrd.sh`를 실행하여 `bootx64.efi`, `grubx64.efi`, `vmlinuz`, `initrd.img`를 생성합니다.
@@ -137,6 +159,9 @@ curl http://192.168.10.10/health
 
 # 정적 부팅 스크립트 배포 확인
 curl -I http://192.168.10.10/sanitize/wipe.sh
+
+# (S3 사용 시) S3 업로드 연결 1초 테스트
+docker compose exec api python3 -c "import boto3, os; boto3.client('s3').put_object(Bucket=os.environ['S3_BUCKET'], Key='certificates/test.txt', Body=b'ok'); print('S3_OK')"
 
 # 로그 확인
 docker compose logs -f pxe api
@@ -201,10 +226,10 @@ curl http://localhost/health
 
 ## 3. 클라이언트 이미지 제작 (Ubuntu 24.04 초경량 Secure Boot PXE)
 
-Diskwipe는 3 GB짜리 Ubuntu Live ISO 대신, **Microsoft 서명된 Ubuntu 24.04 공식 부트로더(`shim` + `grub`)와 서명 커널(`vmlinuz`)**을 그대로 유지하고, 필수 유틸리티(`busybox`, `kmod`, `nvme-cli`, `dmidecode`, `curl`, `jq`)와 하드웨어 드라이버(NVMe, 유선 LAN, USB-Ethernet, HID)만 담은 **약 100~150 MB 초경량 `initrd.img`**를 빌드합니다.
+Diskwipe는 3 GB짜리 Ubuntu Live ISO 대신, **Microsoft 서명된 Ubuntu 24.04 공식 부트로더(`shim` + `grub`)와 서명 커널(`vmlinuz`, 약 17 MB)**을 그대로 유지하고, 필수 유틸리티(`busybox`, `kmod`, `nvme-cli`, `dmidecode`, `curl`, `jq`)와 하드웨어 드라이버(NVMe, 유선 LAN, USB-Ethernet, HID)만 담은 **약 29 MB 초경량 `initrd.img`**(`gzip -9` 압축 + `chroot` 자가 검증)를 빌드합니다.
 
 - **UEFI Secure Boot 유지**: `shim` → `grub` → `vmlinuz` 서명 체인이 그대로 유지되며, `initrd.img`는 서명 검증 대상이 아닙니다.
-- **빠른 부팅**: `autoinstall` / `cloud-init` / ISO 다운로드 없이 커널 부팅 후 약 10~15초 만에 `wipe.sh`가 바로 실행됩니다.
+- **빠른 부팅**: 총 약 46 MB만 전송되어 커널 부팅 후 약 12초 만에 `wipe.sh`가 바로 실행됩니다.
 
 ### 3.1 원클릭 빌드 실행 (Ubuntu 24.04 서버)
 Ubuntu 24.04 서버에서 `pxe/build-initrd.sh`를 실행하면 필요한 패키지 설치, 서명 부트로더·커널 복사, `initrd.img` 패키징까지 한 번에 완료됩니다.
@@ -232,8 +257,8 @@ pxe/
 │       └── grub.cfg               # 저장소 포함
 └── http/
     └── sanitize/
-        ├── vmlinuz                # Ubuntu 24.04 서명 커널 (빌드 시 자동 복사)
-        ├── initrd.img             # 초경량 커스텀 initramfs (~100~150 MB, 빌드 시 생성)
+        ├── vmlinuz                # Ubuntu 24.04 서명 커널 (~17 MB, 빌드 시 자동 복사)
+        ├── initrd.img             # 초경량 커스텀 initramfs (~29 MB, 빌드 시 생성)
         └── wipe.sh                # 저장소 포함
 ```
 
