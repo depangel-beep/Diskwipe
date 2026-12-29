@@ -64,12 +64,25 @@ START_JSON=$(jq -n \
 post_json "/api/start_certificate" "$START_JSON"
 
 echo "  Sanitizing $DEV ... please wait."
-# 완료 대기 (sstat 하위 3비트 == 1 이면 성공, 3 이면 실패)
+# 완료 대기 (구버전 nvme-cli의 숫자 sstat 및 신버전 nvme-cli의 객체 sstat 모두 지원)
+# 반환값: 1=완료, 2=진행중, 3=실패
 while true; do
-    STATE=$(nvme sanitize-log "$DEV" -o json 2>/dev/null | jq -r '((.. | objects | .sstat? // empty) | tonumber) % 8' | head -n 1)
-    if [ "$STATE" -eq 1 ] 2>/dev/null; then
+    STATE=$(nvme sanitize-log "$DEV" -o json 2>/dev/null | jq -r '
+        (.. | objects | .sstat? // empty) |
+        if type == "number" then (. % 8)
+        elif type == "object" then
+            (.status // .sanitize_status // empty) |
+            if type == "number" then (. % 8)
+            elif type == "string" then
+                if test("completed successfully|completed"; "i") then 1
+                elif test("failed"; "i") then 3
+                else 2 end
+            else 2 end
+        else empty end
+    ' 2>/dev/null | head -n 1)
+    if [ "$STATE" = "1" ]; then
         break
-    elif [ "$STATE" -eq 3 ] 2>/dev/null; then
+    elif [ "$STATE" = "3" ]; then
         echo "[ERROR] NVMe sanitize failed on $DEV"
         while true; do sleep 60; done
     fi
