@@ -281,12 +281,14 @@ def generate_pdf_certificate(data: dict, status: str = 'completed') -> str:
     story.append(Spacer(1, 0.5 * inch))
 
     # ── 푸터: 서명란 ────────────────────────────────────────────────────────────
-    sig_drawing = Drawing(2.5 * inch, 1)
-    sig_drawing.add(Line(0, 0, 2.5 * inch, 0, strokeColor=colors.black, strokeWidth=0.5))
+    sig_drawing = Drawing(2.2 * inch, 1)
+    sig_drawing.hAlign = 'RIGHT'
+    sig_drawing.add(Line(0, 0, 2.2 * inch, 0, strokeColor=colors.black, strokeWidth=0.5))
     story.append(Paragraph(escape(f"{DEPARTMENT_NAME} Team"), styles['Right']))
-    story.append(Spacer(1, 0.4 * inch))
-    story.append(sig_drawing)
+    story.append(Spacer(1, 0.1 * inch))
     story.append(Paragraph(texts['signature'], styles['Right']))
+    story.append(Spacer(1, 0.35 * inch))
+    story.append(sig_drawing)
 
     # ── 최하단 구분선 + 로고/회사명 ─────────────────────────────────────────
     story.append(Spacer(1, 0.4 * inch))
