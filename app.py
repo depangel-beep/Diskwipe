@@ -12,6 +12,8 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib import colors
 from reportlab.lib.units import inch
 
+from s3_vault import load_s3_config
+
 app = Flask(__name__)
 
 # ---------------------------------------------------------------------------
@@ -67,8 +69,8 @@ COMPANY_NAME, DEPARTMENT_NAME = load_config(allow_prompt=False)
 # ---------------------------------------------------------------------------
 
 def _safe_filename_part(value, default: str) -> str:
-    cleaned = re.sub(r'[\\/:*?"<>|]+', '_', str(value or '').strip())
-    cleaned = cleaned.replace('..', '_').strip('. ')
+    cleaned = re.sub(r'[\\/:*?"<>|\s]+', '_', str(value or '').strip())
+    cleaned = cleaned.replace('..', '_').strip('._ ')
     return cleaned or default
 
 
@@ -318,20 +320,36 @@ def generate_pdf_certificate(data: dict, status: str = 'completed') -> str:
     return filepath
 
 
-def _s3_key_for(filepath: str) -> str:
+def _get_s3_client_and_config():
+    """암호화 볼트(또는 환경변수)에서 S3 설정을 복호화해 boto3 클라이언트와 설정을 반환합니다."""
+    cfg = load_s3_config()
+    bucket = (cfg.get('S3_BUCKET') or '').strip()
+    if not bucket:
+        return None, {}
+    import boto3
+    client_kwargs = {}
+    if cfg.get('AWS_ACCESS_KEY_ID') and cfg.get('AWS_SECRET_ACCESS_KEY'):
+        client_kwargs['aws_access_key_id'] = cfg['AWS_ACCESS_KEY_ID']
+        client_kwargs['aws_secret_access_key'] = cfg['AWS_SECRET_ACCESS_KEY']
+    if cfg.get('AWS_DEFAULT_REGION'):
+        client_kwargs['region_name'] = cfg['AWS_DEFAULT_REGION']
+    return boto3.client('s3', **client_kwargs), cfg
+
+
+def _s3_key_for(filepath: str, prefix: str = '') -> str:
     rel = os.path.relpath(filepath, PDF_SAVE_PATH).replace(os.sep, '/')
-    prefix = os.environ.get('S3_PREFIX', '').strip('/')
-    return f"{prefix}/{rel}" if prefix else rel
+    clean_prefix = (prefix or '').strip('/')
+    return f"{clean_prefix}/{rel}" if clean_prefix else rel
 
 
 def _upload_to_s3(filepath: str) -> None:
-    bucket = os.environ.get('S3_BUCKET', '').strip()
-    if not bucket:
+    client, cfg = _get_s3_client_and_config()
+    if not client:
         return
-    import boto3
-    key = _s3_key_for(filepath)
+    bucket = cfg['S3_BUCKET'].strip()
+    key = _s3_key_for(filepath, cfg.get('S3_PREFIX', ''))
     try:
-        boto3.client('s3').upload_file(
+        client.upload_file(
             filepath, bucket, key,
             ExtraArgs={'ContentType': 'application/pdf'}
         )
@@ -341,13 +359,13 @@ def _upload_to_s3(filepath: str) -> None:
 
 
 def _delete_from_s3(filepath: str) -> None:
-    bucket = os.environ.get('S3_BUCKET', '').strip()
-    if not bucket:
+    client, cfg = _get_s3_client_and_config()
+    if not client:
         return
-    import boto3
-    key = _s3_key_for(filepath)
+    bucket = cfg['S3_BUCKET'].strip()
+    key = _s3_key_for(filepath, cfg.get('S3_PREFIX', ''))
     try:
-        boto3.client('s3').delete_object(Bucket=bucket, Key=key)
+        client.delete_object(Bucket=bucket, Key=key)
         print(f"[S3] Deleted: s3://{bucket}/{key}")
     except Exception as e:
         print(f"[S3] Warning: Delete failed for s3://{bucket}/{key} — {e}")

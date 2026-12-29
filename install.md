@@ -24,7 +24,7 @@ Ubuntu 24.04 서버에 저장소를 받은 뒤 `install.sh`를 실행하면 아�
 - **유선 LAN / WiFi 자동 감지**: 물리 유선 NIC가 1개면 입력 없이 `192.168.10.10/24` 고정 IP(`ignore-carrier: true`) 및 `pxe/dnsmasq.conf`에 자동 반영
 - **WiFi Netplan 자동 설정**: SSID / 비밀번호(복수 등록 가능)를 입력받아 `/etc/netplan/01-diskwipe.yaml`에 자동 반영 및 연결
 - **인증서 회사 / 부서 설정**: `Company` / `Department`를 입력받아 `config.xml` 자동 생성 (`docker-compose.yml`에 마운트되어 컨테이너에 즉시 반영)
-- **AWS S3 자동 설정**: 사용 여부(`y/N`) 선택 시 `S3_BUCKET`, `S3_PREFIX`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`을 입력받아 `.env` 자동 생성 및 설치 완료 후 S3 Put/Delete 자동 검증
+- **AWS S3 암호화 저장 (Vault 방식)**: 사용 여부(`y/N`) 선택 시 `S3_BUCKET`, `S3_PREFIX`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`을 입력받아 평문 `.env` 대신 **`secrets/s3.enc`**(`Fernet` AES-128-CBC + HMAC-SHA256)로 암호화 저장하고, 마스터 키는 `/etc/diskwipe/master.key`(`chmod 600`)에 분리 보관 후 S3 Put/Delete 자동 검증
 - **방화벽 · Docker · PXE 이미지 빌드 · 기동**: UFW 격리 규칙, Docker 설치, `build-initrd.sh` 빌드, `docker compose up -d --build` 및 헬스체크까지 자동 수행
 
 ```bash
@@ -142,15 +142,14 @@ cd /opt/diskwipe
        ]
      }
      ```
-   - `docker-compose.yml`과 같은 폴더에 `.env` 파일 생성 (컨테이너 내 `boto3`가 직접 업로드하므로 호스트에 AWS CLI 설치 불필요):
-     ```ini
-     S3_BUCKET=your-bucket-name
-     S3_PREFIX=certificates
-     AWS_ACCESS_KEY_ID=AKIA...
-     AWS_SECRET_ACCESS_KEY=...
-     AWS_DEFAULT_REGION=ap-northeast-2
+   - **암호화 저장 (권장 — 평문 `.env` 미사용)**: `sudo ./install.sh`에서 자동 설정하거나, 수동으로 아래 명령을 실행하면 `secrets/s3.enc`에 암호화되고 마스터 키는 `/etc/diskwipe/master.key`에 분리 저장됩니다:
+     ```bash
+     sudo apt install -y python3-cryptography
+     sudo mkdir -p /etc/diskwipe && sudo chmod 700 /etc/diskwipe
+     python3 -c 'import json; print(json.dumps({"S3_BUCKET":"your-bucket-name","S3_PREFIX":"certificates","AWS_ACCESS_KEY_ID":"AKIA...","AWS_SECRET_ACCESS_KEY":"...","AWS_DEFAULT_REGION":"ap-northeast-2"}))' | \
+       sudo python3 s3_vault.py save --key /etc/diskwipe/master.key --out secrets/s3.enc
      ```
-   > `.env`를 생성하거나 수정한 뒤에는 `docker compose restart`가 아니라 반드시 `docker compose up -d`로 컨테이너를 재생성해야 반영됩니다.
+   > 컨테이너 내부에서 `s3_vault.py`가 메모리에서만 복호화해 `boto3`에 전달하며, 추후 사내 HashiCorp Vault 연동 시 `s3_vault.py`의 `load_s3_config()`만 교체하면 됩니다.
 
 4. **클라이언트 부팅 이미지 생성**:
    컨테이너 실행 전 [3절](#3-클라이언트-이미지-제작-ubuntu-2404-초경량-secure-boot-pxe)의 `sudo ./pxe/build-initrd.sh`를 실행하여 `bootx64.efi`, `grubx64.efi`, `vmlinuz`, `initrd.img`를 생성합니다.
@@ -166,8 +165,8 @@ curl http://192.168.10.10/health
 # 정적 부팅 스크립트 배포 확인
 curl -I http://192.168.10.10/sanitize/wipe.sh
 
-# (S3 사용 시) S3 업로드 연결 1초 테스트
-docker compose exec api python3 -c "import boto3, os; boto3.client('s3').put_object(Bucket=os.environ['S3_BUCKET'], Key='certificates/test.txt', Body=b'ok'); print('S3_OK')"
+# (S3 사용 시) 암호화 볼트 복호화 + S3 업로드 연결 1초 테스트
+docker compose exec api python3 -c "from app import _get_s3_client_and_config; c, cfg = _get_s3_client_and_config(); c.put_object(Bucket=cfg['S3_BUCKET'], Key='certificates/test.txt', Body=b'ok'); print('S3_OK')"
 
 # 로그 확인
 docker compose logs -f pxe api

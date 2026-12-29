@@ -140,15 +140,23 @@ fi
 echo "  -> config.xml 저장 완료 (${COMPANY_NAME} / ${DEPARTMENT_NAME})"
 
 # ------------------------------------------------------------------------------
-# 4. AWS S3 연동 설정 -> .env 자동 생성
+# 4. AWS S3 연동 설정 (Fernet AES-128-CBC + HMAC-SHA256 암호화 저장)
 # ------------------------------------------------------------------------------
 echo ""
+S3_ENC_FILE="${SCRIPT_DIR}/secrets/s3.enc"
+S3_KEY_FILE="/etc/diskwipe/master.key"
 SETUP_S3="n"
-if [ -f "${SCRIPT_DIR}/.env" ]; then
-    read -r -p "기존 .env 파일이 있습니다. 새로 설정할까요? (y/N) [N]: " SETUP_S3
+S3_BUCKET=""
+S3_PREFIX="certificates"
+AWS_ACCESS_KEY_ID=""
+AWS_SECRET_ACCESS_KEY=""
+AWS_DEFAULT_REGION="ap-northeast-2"
+
+if [ -f "${S3_ENC_FILE}" ] && [ -f "${S3_KEY_FILE}" ]; then
+    read -r -p "기존 암호화된 S3 설정(secrets/s3.enc)이 있습니다. 새로 설정할까요? (y/N) [N]: " SETUP_S3
     SETUP_S3="${SETUP_S3:-N}"
 else
-    read -r -p "AWS S3 인증서 자동 업로드를 설정할까요? (y/N) [N]: " SETUP_S3
+    read -r -p "AWS S3 인증서 자동 업로드를 설정할까요? (암호화 저장) (y/N) [N]: " SETUP_S3
     SETUP_S3="${SETUP_S3:-N}"
 fi
 
@@ -161,19 +169,7 @@ if [[ "${SETUP_S3}" =~ ^[Yy]$ ]]; then
     echo ""
     read -r -p "  AWS_DEFAULT_REGION [ap-northeast-2]: " AWS_DEFAULT_REGION
     AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-ap-northeast-2}"
-
-    cat > "${SCRIPT_DIR}/.env" <<EOF
-S3_BUCKET=${S3_BUCKET}
-S3_PREFIX=${S3_PREFIX}
-AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID}
-AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY}
-AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION}
-EOF
-    chmod 600 "${SCRIPT_DIR}/.env"
-    if [ "${REAL_USER}" != "root" ]; then
-        chown "${REAL_USER}:${REAL_USER}" "${SCRIPT_DIR}/.env"
-    fi
-    echo "  -> .env 저장 완료 (S3_BUCKET=${S3_BUCKET})"
+    echo "  -> 패키지 설치 직후 secrets/s3.enc로 암호화 저장됩니다 (평문 .env 미생성)"
 fi
 
 # 노트북 덮개 닫힘 절전 방지 여부
@@ -263,8 +259,33 @@ fi
 echo "[2/7] 기본 패키지 및 Docker 설치 확인..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl ufw wpasupplicant "linux-modules-extra-$(uname -r)" || \
-    apt-get install -y -qq ca-certificates curl ufw wpasupplicant
+apt-get install -y -qq ca-certificates curl ufw wpasupplicant python3-cryptography "linux-modules-extra-$(uname -r)" || \
+    apt-get install -y -qq ca-certificates curl ufw wpasupplicant python3-cryptography
+
+# 입력받은 S3 자격증명을 Fernet으로 암호화 저장 (stdin 전달로 ps 노출 방지)
+mkdir -p /etc/diskwipe "${SCRIPT_DIR}/secrets"
+chmod 700 /etc/diskwipe
+if [[ "${SETUP_S3}" =~ ^[Yy]$ ]]; then
+    S3_BUCKET="${S3_BUCKET}" \
+    S3_PREFIX="${S3_PREFIX}" \
+    AWS_ACCESS_KEY_ID="${AWS_ACCESS_KEY_ID}" \
+    AWS_SECRET_ACCESS_KEY="${AWS_SECRET_ACCESS_KEY}" \
+    AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION}" \
+    python3 - <<'PYEOF' | python3 "${SCRIPT_DIR}/s3_vault.py" save --key "${S3_KEY_FILE}" --out "${S3_ENC_FILE}"
+import json, os
+print(json.dumps({
+    "S3_BUCKET": os.environ["S3_BUCKET"],
+    "S3_PREFIX": os.environ["S3_PREFIX"],
+    "AWS_ACCESS_KEY_ID": os.environ["AWS_ACCESS_KEY_ID"],
+    "AWS_SECRET_ACCESS_KEY": os.environ["AWS_SECRET_ACCESS_KEY"],
+    "AWS_DEFAULT_REGION": os.environ["AWS_DEFAULT_REGION"],
+}))
+PYEOF
+    if [ -f "${SCRIPT_DIR}/.env" ]; then
+        rm -f "${SCRIPT_DIR}/.env"
+        echo "  -> 기존 평문 .env 삭제 완료 (암호화 볼트로 대체)"
+    fi
+fi
 
 if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
     echo "  -> Docker 및 Docker Compose(v2) 설치 중..."
@@ -364,11 +385,11 @@ if [ "${HEALTH_OK}" -eq 1 ]; then
     echo "  - wipe.sh 배포 : HTTP ${WIPE_CODE}"
     echo "  - 인증서 정보  : ${COMPANY_NAME} / ${DEPARTMENT_NAME}"
 
-    if [ -f "${SCRIPT_DIR}/.env" ] && grep -qE '^S3_BUCKET=.+' "${SCRIPT_DIR}/.env"; then
-        if docker compose exec -T api python3 -c "import boto3, os; boto3.client('s3').put_object(Bucket=os.environ['S3_BUCKET'], Key=f\"{os.environ.get('S3_PREFIX','').strip('/')}/_install_check.txt\".lstrip('/'), Body=b'ok'); boto3.client('s3').delete_object(Bucket=os.environ['S3_BUCKET'], Key=f\"{os.environ.get('S3_PREFIX','').strip('/')}/_install_check.txt\".lstrip('/'))" >/dev/null 2>&1; then
-            echo "  - AWS S3 연결  : OK (Put/Delete 검증 완료)"
+    if [ -f "${S3_ENC_FILE}" ] && [ -f "${S3_KEY_FILE}" ]; then
+        if docker compose exec -T api python3 -c "from app import _get_s3_client_and_config; c, cfg = _get_s3_client_and_config(); p = (cfg.get('S3_PREFIX') or '').strip('/'); k = f'{p}/_install_check.txt' if p else '_install_check.txt'; c.put_object(Bucket=cfg['S3_BUCKET'], Key=k, Body=b'ok'); c.delete_object(Bucket=cfg['S3_BUCKET'], Key=k)" >/dev/null 2>&1; then
+            echo "  - AWS S3 연결  : OK (암호화 볼트 복호화 + Put/Delete 검증 완료)"
         else
-            echo "  - AWS S3 연결  : [경고] 업로드 테스트 실패 (WiFi 연결 및 .env 키/버킷명을 확인하세요)"
+            echo "  - AWS S3 연결  : [경고] 업로드 테스트 실패 (WiFi 연결 및 S3 키/버킷명을 확인하세요)"
         fi
     fi
 

@@ -4,14 +4,13 @@ services:
     container_name: diskwipe-api
     restart: unless-stopped
     environment:
-      - S3_BUCKET=${S3_BUCKET:-}
-      - S3_PREFIX=${S3_PREFIX:-}
-      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
-      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
-      - AWS_DEFAULT_REGION=${AWS_DEFAULT_REGION:-ap-northeast-2}
+      - S3_ENC_PATH=/app/secrets/s3.enc
+      - S3_KEY_PATH=/run/secrets/master.key
     volumes:
       - ./Certificates:/app/Certificates
       - ./config.xml:/app/config.xml:ro
+      - ./secrets:/app/secrets:ro
+      - /etc/diskwipe:/run/secrets:ro
 
   web:
     image: caddy:2-alpine

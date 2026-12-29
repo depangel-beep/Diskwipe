@@ -63,6 +63,8 @@ class CertificateApiTest(unittest.TestCase):
         created_path = os.path.abspath(res.get_json()['path'])
         self.assertTrue(created_path.startswith(os.path.abspath(self.tmpdir.name) + os.sep))
         self.assertTrue(os.path.exists(created_path))
+        self.assertNotIn(' ', os.path.basename(created_path))
+        self.assertEqual(diskwipe_app._safe_filename_part('Latitude 5520', 'UnknownModel'), 'Latitude_5520')
 
     def test_invalid_timestamp_returns_400(self):
         payload = {"pc_serial": "SN1", "start_time": "not-a-date"}
@@ -106,6 +108,26 @@ class CertificateApiTest(unittest.TestCase):
                     Bucket="my-wipe-bucket",
                     Key="certs/2026/12/2026-12-12-10-00_ModelS3_S3_SN_1_wiping.pdf",
                 )
+
+    def test_encrypted_s3_vault_roundtrip(self):
+        import s3_vault
+        key_path = os.path.join(self.tmpdir.name, 'master.key')
+        enc_path = os.path.join(self.tmpdir.name, 's3.enc')
+        cfg = {
+            "S3_BUCKET": "enc-bucket",
+            "S3_PREFIX": "certs",
+            "AWS_ACCESS_KEY_ID": "AKIA_TEST",
+            "AWS_SECRET_ACCESS_KEY": "SECRET_TEST",
+            "AWS_DEFAULT_REGION": "ap-northeast-2",
+        }
+        s3_vault.encrypt_s3_config(cfg, enc_path, key_path)
+        with open(enc_path, 'rb') as f:
+            raw = f.read()
+        self.assertNotIn(b"SECRET_TEST", raw)
+        self.assertNotIn(b"enc-bucket", raw)
+
+        loaded = s3_vault.load_s3_config(enc_path=enc_path, key_path=key_path)
+        self.assertEqual(loaded, cfg)
 
 
 if __name__ == '__main__':

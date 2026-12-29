@@ -5,6 +5,8 @@ venv/
 Certificates/
 session.json
 .env
+secrets/*.enc
+*.key
 graphify-out/
 pxe/tftpboot/*.efi
 pxe/http/sanitize/vmlinuz

@@ -52,7 +52,7 @@ UEFI Secure Boot 환경에서 대상 PC의 NVMe 디스크를 **NIST SP 800-88 Pu
 | **부팅 무결성** | • 대상 PC의 **UEFI Secure Boot를 `Enabled` 상태로 유지**<br>• Microsoft 서명 `shimx64.efi.signed` → `grubnetx64.efi.signed` → Ubuntu 공식 서명 `vmlinuz` 체인 검증 |
 | **데이터 소거 표준** | • **NIST SP 800-88 Purge** 준수: `nvme sanitize -a 2` (Block Erase) 우선 실행, 미지원 시 `-a 4` (Crypto Erase)<br>• BIOS Storage 모드가 RAID/VMD여서 `/dev/nvme0` 미인식 시 안전 중단 및 안내 화면 표시 |
 | **웹/애플리케이션 보안** | • 메모리 안전한 Go 기반 **`caddy:2-alpine`** 사용 (`admin off`, `auto_https off`)<br>• API 입력값 검증: ISO 8601 타임스탬프 검증, `_safe_filename_part()` 경로 탐색(`..`, `/`, `\`) 방어, ReportLab `xml.sax.saxutils.escape()` 적용 |
-| **클라우드 및 자격증명** | • S3 버킷 **모든 퍼블릭 액세스 차단(Block Public Access)** + **SSE-S3 기본 암호화** 적용<br>• IAM 최소 권한 원칙: 단일 버킷(`arn:aws:s3:::<버킷>/*`)에 `s3:PutObject`, `s3:DeleteObject`만 허용<br>• 자격증명(`.env`)은 `.gitignore` 제외, 컨테이너 내부 `boto3`가 HTTPS(443)로 직접 업로드(호스트 AWS CLI 불필요) |
+| **클라우드 및 자격증명** | • S3 버킷 **모든 퍼블릭 액세스 차단(Block Public Access)** + **SSE-S3 기본 암호화** 적용<br>• IAM 최소 권한 원칙: 단일 버킷(`arn:aws:s3:::<버킷>/*`)에 `s3:PutObject`, `s3:DeleteObject`만 허용<br>• **평문 `.env` 미사용**: S3 자격증명을 `Fernet`(AES-128-CBC + HMAC-SHA256)으로 암호화(`secrets/s3.enc`)하고 마스터 키는 호스트 `/etc/diskwipe/master.key`(`chmod 600`)에 분리 보관 → 컨테이너 내 메모리에서만 복호화 (`s3_vault.py` 단일 추상화로 추후 사내 HashiCorp Vault 연동 용이) |
 | **감사 추적 (Audit)** | • 소거 시작(`_wiping.pdf`) → 완료(최종 `.pdf`) → 진행 중 파일 삭제의 전체 라이프사이클 기록<br>• 인증서에 PC 제조사/모델/시리얼, 디스크 모델/시리얼, 소거 방식, 시작/종료/소요시간, 담당 팀 및 서명란 기재 |
 
 ---
@@ -61,7 +61,8 @@ UEFI Secure Boot 환경에서 대상 PC의 NVMe 디스크를 **NIST SP 800-88 Pu
 
 | 경로 | 설명 |
 |------|------|
-| `app.py` | Flask 인증서 API 서버 (포트 80) — 영문 PDF 생성(ReportLab), `config.xml` 로드, AWS S3 업로드/삭제 |
+| `app.py` | Flask 인증서 API 서버 (포트 80) — 영문 PDF 생성(ReportLab), `config.xml` 로드, 암호화 볼트 복호화 후 AWS S3 업로드/삭제 |
+| `s3_vault.py` | S3 자격증명 암호화 저장·메모리 복호화 모듈 (`Fernet` AES-128-CBC + HMAC-SHA256, 추후 Vault 교체 인터페이스) |
 | `Dockerfile` | `api` 컨테이너 이미지 (`python:3.12-slim` + `gunicorn`, 포트 80) |
 | `docker-compose.yml` | `api`, `web`(Caddy), `pxe`(dnsmasq) 3개 서비스 통합 구성 |
 | `requirements.txt` | Python 의존성 (`Flask`, `reportlab`, `boto3`) |
