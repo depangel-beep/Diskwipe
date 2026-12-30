@@ -113,6 +113,7 @@ UEFI Secure Boot 환경에서 대상 PC의 NVMe 디스크를 **NIST SP 800-88 Pu
 
 ```bash
 # 원클릭 자동 설치 (유선 NIC 자동 감지, config.xml, S3 암호화 볼트, PXE 빌드, Docker 기동)
+sudo apt update && sudo apt install -y git wpasupplicant
 sudo git clone https://github.com/depangel-beep/Diskwipe.git /opt/diskwipe
 sudo chown -R "$USER:$USER" /opt/diskwipe
 cd /opt/diskwipe && sudo ./install.sh

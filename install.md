@@ -27,7 +27,7 @@ Ubuntu 24.04 서버에 저장소를 받은 뒤 `install.sh`를 실행하면 아�
 - **방화벽 · Docker · PXE 이미지 빌드 · 기동**: UFW 격리 규칙, Docker 설치, `build-initrd.sh` 빌드, `docker compose up -d --build` 및 헬스체크까지 자동 수행
 
 ```bash
-sudo apt update && sudo apt install -y git
+sudo apt update && sudo apt install -y git wpasupplicant
 sudo git clone https://github.com/depangel-beep/Diskwipe.git /opt/diskwipe
 sudo chown -R "$USER:$USER" /opt/diskwipe
 cd /opt/diskwipe
