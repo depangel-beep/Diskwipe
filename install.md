@@ -142,14 +142,20 @@ cd /opt/diskwipe
        ]
      }
      ```
-   - **암호화 저장 (권장 — 평문 `.env` 미사용)**: `sudo ./install.sh`에서 자동 설정하거나, 수동으로 아래 명령을 실행하면 `secrets/s3.enc`에 암호화되고 마스터 키는 `/etc/diskwipe/master.key`에 분리 저장됩니다:
+   - **암호화 저장 (권장 — 평문 `.env` 미사용)**: `sudo ./install.sh`에서 자동 설정하거나, 설치 후 언제든 아래 명령으로 대화형 등록/교체할 수 있습니다 (`secrets/s3.enc` 암호화 + `/etc/diskwipe/master.key` 분리 저장, 컨테이너 재시작 불필요):
      ```bash
-     sudo apt install -y python3-cryptography
+     cd /opt/diskwipe
      sudo mkdir -p /etc/diskwipe && sudo chmod 700 /etc/diskwipe
-     python3 -c 'import json; print(json.dumps({"S3_BUCKET":"your-bucket-name","S3_PREFIX":"certificates","AWS_ACCESS_KEY_ID":"AKIA...","AWS_SECRET_ACCESS_KEY":"...","AWS_DEFAULT_REGION":"ap-northeast-2"}))' | \
+     read -r -p "S3_BUCKET: " B
+     read -r -p "S3_PREFIX [certificates]: " P; P="${P:-certificates}"
+     read -r -p "AWS_ACCESS_KEY_ID: " K
+     read -r -s -p "AWS_SECRET_ACCESS_KEY: " S; echo ""
+     read -r -p "AWS_DEFAULT_REGION [ap-northeast-2]: " R; R="${R:-ap-northeast-2}"
+     printf '{"S3_BUCKET":"%s","S3_PREFIX":"%s","AWS_ACCESS_KEY_ID":"%s","AWS_SECRET_ACCESS_KEY":"%s","AWS_DEFAULT_REGION":"%s"}\n' \
+       "$B" "$P" "$K" "$S" "$R" | \
        sudo python3 s3_vault.py save --key /etc/diskwipe/master.key --out secrets/s3.enc
      ```
-   > 컨테이너 내부에서 `s3_vault.py`가 메모리에서만 복호화해 `boto3`에 전달하며, 추후 사내 HashiCorp Vault 연동 시 `s3_vault.py`의 `load_s3_config()`만 교체하면 됩니다.
+   > 컨테이너 내부에서 `s3_vault.py`가 메모리에서만 복호화해 `boto3`에 전달하며, S3를 미설정하면 로컬 `Certificates/`에만 저장됩니다. 추후 사내 HashiCorp Vault 연동 시 `s3_vault.py`의 `load_s3_config()`만 교체하면 됩니다.
 
 4. **클라이언트 부팅 이미지 생성**:
    컨테이너 실행 전 [3절](#3-클라이언트-이미지-제작-ubuntu-2404-초경량-secure-boot-pxe)의 `sudo ./pxe/build-initrd.sh`를 실행하여 `bootx64.efi`, `grubx64.efi`, `vmlinuz`, `initrd.img`를 생성합니다.
@@ -234,6 +240,7 @@ curl http://localhost/health
 Diskwipe는 3 GB짜리 Ubuntu Live ISO 대신, **Microsoft 서명된 Ubuntu 24.04 공식 부트로더(`shim` + `grub`)와 서명 커널(`vmlinuz`, 약 17 MB)**을 그대로 유지하고, 필수 유틸리티(`busybox`, `kmod`, `nvme-cli`, `dmidecode`, `curl`, `jq`)와 하드웨어 드라이버(NVMe, 유선 LAN, USB-Ethernet, HID)만 담은 **약 29 MB 초경량 `initrd.img`**(`gzip -9` 압축 + `chroot` 자가 검증)를 빌드합니다.
 
 - **UEFI Secure Boot 유지**: `shim` → `grub` → `vmlinuz` 서명 체인이 그대로 유지되며, `initrd.img`는 서명 검증 대상이 아닙니다.
+  - **최신 Secured-core PC(HP / Lenovo / 일부 Dell) BIOS 참고**: 출고 시 3rd-party UEFI CA가 꺼져 있어 `Selected boot image did not authenticate`가 뜰 수 있으며, HP `Enable MS UEFI CA key` / Lenovo `Allow Microsoft 3rd Party UEFI CA`를 켜면 Secure Boot를 유지한 채 정상 부팅됩니다.
 - **빠른 부팅**: 총 약 46 MB만 전송되어 커널 부팅 후 약 12초 만에 `wipe.sh`가 바로 실행됩니다.
 
 ### 3.1 원클릭 빌드 실행 (Ubuntu 24.04 서버)

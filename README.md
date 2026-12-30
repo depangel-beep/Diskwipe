@@ -65,7 +65,8 @@ UEFI Secure Boot 환경에서 대상 PC의 NVMe 디스크를 **NIST SP 800-88 Pu
 | `s3_vault.py` | S3 자격증명 암호화 저장·메모리 복호화 모듈 (`Fernet` AES-128-CBC + HMAC-SHA256, 추후 Vault 교체 인터페이스) |
 | `Dockerfile` | `api` 컨테이너 이미지 (`python:3.12-slim` + `gunicorn`, 포트 80) |
 | `docker-compose.yml` | `api`, `web`(Caddy), `pxe`(dnsmasq) 3개 서비스 통합 구성 |
-| `requirements.txt` | Python 의존성 (`Flask`, `reportlab`, `boto3`) |
+| `requirements.txt` | Python 의존성 (`Flask`, `reportlab`, `boto3`, `cryptography`) |
+| `config.xml` | 인증서 회사명(`company`)·부서명(`department`) 설정 (`docker-compose.yml` 읽기 전용 마운트) |
 | `static/logo.png` | PDF 인증서 최하단에 삽입되는 회사 로고 이미지 |
 | `Certificates/` | 생성된 PDF 인증서 저장 경로 (`YYYY/MM/...pdf`, `.gitignore` 대상) |
 | `pxe/Dockerfile.dnsmasq` | `pxe` 컨테이너 이미지 (`alpine:3.21` + `dnsmasq`) |
@@ -93,7 +94,14 @@ UEFI Secure Boot 환경에서 대상 PC의 NVMe 디스크를 **NIST SP 800-88 Pu
   - `pxe/http/sanitize/vmlinuz` (~17 MB), `pxe/http/sanitize/initrd.img` (~29 MB)
 
 ### 대상 PC (클라이언트)
-- **BIOS/UEFI 설정**: Secure Boot `Enabled`, Storage/SATA Mode `AHCI / NVMe`, UEFI Network Stack (PXE IPv4) `Enabled`
+- **BIOS/UEFI 설정**:
+  - **Secure Boot**: `Enabled` 유지
+  - **Microsoft 3rd-Party UEFI CA**: 최신 Secured-core PC(HP / Lenovo / 일부 Dell)는 출고 시 꺼져 있으므로 활성화 필요
+    - HP: `Secure Boot Key Management` → `Enable MS UEFI CA key` 체크
+    - Lenovo: `Security` → `Secure Boot` → `Allow Microsoft 3rd Party UEFI CA` Enabled
+    - Dell: `Secure Boot` → `Enable Microsoft UEFI CA` Enabled
+  - **Storage / SATA Mode**: `AHCI / NVMe` (`RAID/VMD` 모드에서는 `/dev/nvme0` 미인식으로 안내 화면 표시 후 안전 중단)
+  - **UEFI Network Stack (PXE IPv4)**: `Enabled`
 - **메모리**: 최소 1 GB 이상 (초경량 `initrd.img` 약 29 MB만 RAM에 로드)
 - **디스크**: 첫 번째 NVMe 컨트롤러(`/dev/nvme0`) 대상
 
@@ -104,18 +112,10 @@ UEFI Secure Boot 환경에서 대상 PC의 NVMe 디스크를 **NIST SP 800-88 Pu
 상세 설치 및 검증 절차는 [install.md](install.md)와 [checklist.md](checklist.md)를 참고하세요.
 
 ```bash
-# 1. pxe/dnsmasq.conf 의 interface= 를 실제 내부 유선 NIC 이름으로 수정
-# 2. (선택) S3 연동용 .env 작성 (S3_BUCKET, S3_PREFIX, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION)
-# 3. 초경량 Secure Boot PXE 부팅 이미지 빌드
-sudo ./pxe/build-initrd.sh
-
-# 4. 컨테이너 빌드 및 실행
-docker compose up -d --build
-
-# 5. 헬스체크 및 정적 파일 확인
-curl http://192.168.10.10/health
-# {"font":"Helvetica","status":"ok"}
-curl -I http://192.168.10.10/sanitize/wipe.sh
+# 원클릭 자동 설치 (유선 NIC 자동 감지, WiFi Netplan, config.xml, S3 암호화 볼트, PXE 빌드, Docker 기동)
+sudo git clone https://github.com/depangel-beep/Diskwipe.git /opt/diskwipe
+sudo chown -R "$USER:$USER" /opt/diskwipe
+cd /opt/diskwipe && sudo ./install.sh
 ```
 
 ---
@@ -132,5 +132,5 @@ curl -I http://192.168.10.10/sanitize/wipe.sh
 | `/api/delete_wiping_certificate` | `POST` | `pc_serial`, `start_time` | 진행 중 PDF(`_wiping.pdf`)를 로컬 및 S3에서 삭제 (`not_found`도 `200` 반환) |
 
 - **선택 필드**: `pc_manufacturer`, `pc_model`, `disk_model`, `disk_serial`, `wipe_method`
-- **저장 경로 규칙**: `Certificates/YYYY/MM/YYYY-MM-DD-HH-MM_<PC모델>_<PC시리얼>[_wiping].pdf`
+- **저장 경로 규칙**: `Certificates/YYYY/MM/YYYY-MM-DD-HH-MM_<PC모델>_<PC시리얼>[_wiping].pdf` (모델명 공백은 `_`로 자동 치환, 예: `2026-12-30-10-38_HP_EliteBook_660_16_inch_G11_Notebook_PC_5CD5328YXB.pdf`)
 - **단위 테스트**: `python3 -m unittest test_api.py -v`
