@@ -78,7 +78,6 @@ UEFI Secure Boot 환경에서 대상 PC의 NVMe 디스크를 **NIST SP 800-88 Pu
 | `install.md`, `install.sh` | 서버 설치 및 초경량 클라이언트 이미지 제작 가이드 및 설치 스크립트 |
 | `checklist.md` | 구축·보안·실전 검증 체크리스트 |
 | `test_api.py`, `generate_test_pdfs.py` | API·보안·설정·S3 단위 테스트 및 샘플 PDF 생성 스크립트 |
-| `windows/` | 레거시 Windows PE 클라이언트 및 IIS 설정 파일 (참고 보관용) |
 
 ---
 
