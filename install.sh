@@ -166,8 +166,8 @@ echo ""
 echo "[1/7] 기본 패키지 및 Docker 설치 확인..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl ufw wpasupplicant python3-cryptography "linux-modules-extra-$(uname -r)" || \
-    apt-get install -y -qq ca-certificates curl ufw wpasupplicant python3-cryptography
+apt-get install -y -qq ca-certificates curl ufw wpasupplicant net-tools python3-cryptography "linux-modules-extra-$(uname -r)" || \
+    apt-get install -y -qq ca-certificates curl ufw wpasupplicant net-tools python3-cryptography
 
 # 입력받은 S3 자격증명을 Fernet으로 암호화 저장 (stdin 전달로 ps 노출 방지)
 mkdir -p /etc/diskwipe "${SCRIPT_DIR}/secrets"
