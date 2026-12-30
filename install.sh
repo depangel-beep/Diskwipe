@@ -2,17 +2,14 @@
 # ==============================================================================
 # Diskwipe 원클릭 서버 설치 스크립트 (Ubuntu 24.04 LTS + Docker + Secure Boot PXE)
 #
-# 자동 수행 항목:
-#   1. 유선 LAN / WiFi 인터페이스 자동 감지
-#   2. (선택) WiFi SSID / Password 입력받아 Netplan 자동 반영 (복수 SSID 지원)
-#   3. 회사명(Company) / 부서명(Department) 입력받아 config.xml 자동 생성
-#   4. (선택) AWS S3 설정 입력받아 .env 자동 생성
-#   5. Netplan 고정 IP (192.168.10.10/24, ignore-carrier: true) + WiFi 적용
-#   6. UFW 방화벽 (SSH 보호 + 내부 유선 67/69/80 허용 + 내부->외부 포워딩 차단)
-#   7. (선택) 노트북 덮개 닫힘 절전 방지 (HandleLidSwitch=ignore)
-#   8. Docker & Docker Compose 설치 + pxe/dnsmasq.conf 자동 설정
-#   9. 초경량 Secure Boot PXE 이미지 빌드 (pxe/build-initrd.sh)
-#  10. Docker Compose 기동 및 헬스체크 / S3 연결 검증
+# 자동 수행 항목 (단일 NIC 서버에서도 인터넷이 끊기지 않도록 온라인 다운로드 먼저 수행):
+#   1. 유선 LAN / 외부망 인터페이스 자동 감지 + 회사/부서(config.xml) + (선택) S3 암호화 볼트 입력
+#   2. 기본 패키지 & Docker 설치 + S3 암호화 볼트(secrets/s3.enc) 저장 (온라인)
+#   3. 초경량 Secure Boot PXE 이미지 빌드 (pxe/build-initrd.sh, 온라인)
+#   4. Docker 이미지 사전 풀/빌드 (docker compose pull & build, 온라인)
+#   5. Netplan 유선 LAN 고정 IP (192.168.10.10/24, ignore-carrier: true) 적용
+#   6. UFW 방화벽 격리 + (선택) 덮개 절전 방지 + pxe/dnsmasq.conf 자동 설정
+#   7. Docker Compose 기동 및 헬스체크 / S3 연결 검증
 #
 # 사용법:
 #   sudo ./install.sh
@@ -86,35 +83,7 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 2. WiFi 설정 입력 (SSID / Password -> Netplan 자동 반영)
-# ------------------------------------------------------------------------------
-WIFI_SSIDS=()
-WIFI_PWDS=()
-SETUP_WIFI="n"
-if [ -n "${WIFI_NIC}" ]; then
-    echo ""
-    read -r -p "WiFi(${WIFI_NIC}) SSID/비밀번호를 Netplan에 설정할까요? (Y/n) [Y]: " SETUP_WIFI
-    SETUP_WIFI="${SETUP_WIFI:-Y}"
-    if [[ "${SETUP_WIFI}" =~ ^[Yy]$ ]]; then
-        while true; do
-            read -r -p "  WiFi SSID: " W_SSID
-            if [ -z "${W_SSID}" ]; then
-                echo "  -> SSID를 입력해 주세요."
-                continue
-            fi
-            read -r -s -p "  WiFi Password (개방형이면 빈칸 Enter): " W_PWD
-            echo ""
-            WIFI_SSIDS+=("${W_SSID}")
-            WIFI_PWDS+=("${W_PWD}")
-            read -r -p "  추가 WiFi를 더 등록할까요? (y/N) [N]: " MORE_WIFI
-            MORE_WIFI="${MORE_WIFI:-N}"
-            [[ "${MORE_WIFI}" =~ ^[Yy]$ ]] || break
-        done
-    fi
-fi
-
-# ------------------------------------------------------------------------------
-# 3. 회사명(Company) 및 부서명(Department) 입력 -> config.xml 생성
+# 2. 회사명(Company) 및 부서명(Department) 입력 -> config.xml 생성
 # ------------------------------------------------------------------------------
 echo ""
 echo "[인증서 회사 / 부서 정보 설정]"
@@ -185,7 +154,6 @@ echo ""
 echo "----------------------------------------------------------------"
 echo "  내부 유선 LAN   : ${LAN_NIC} -> ${SERVER_IP}/24"
 echo "  외부망 NIC      : ${EXT_NIC:-미지정}"
-echo "  WiFi 등록 수    : ${#WIFI_SSIDS[@]}개"
 echo "  회사 / 부서     : ${COMPANY_NAME} / ${DEPARTMENT_NAME}"
 echo "  AWS S3 설정     : ${SETUP_S3}"
 echo "  덮개 절전 방지  : ${SETUP_LID}"
@@ -193,70 +161,9 @@ echo "----------------------------------------------------------------"
 echo ""
 
 # ------------------------------------------------------------------------------
-# 5. Netplan 설정 (유선 고정 IP + 입력받은 WiFi 반영)
+# 5. 기본 패키지 + Docker & Docker Compose 설치 + S3 암호화 저장 (인터넷 연결 유지 상태에서 먼저 수행)
 # ------------------------------------------------------------------------------
-echo "[1/7] Netplan 네트워크 설정 (${LAN_NIC} -> ${SERVER_IP}/24)..."
-NETPLAN_FILE="/etc/netplan/01-diskwipe.yaml"
-{
-    cat <<EOF
-network:
-  version: 2
-  ethernets:
-    ${LAN_NIC}:
-      dhcp4: no
-      addresses:
-        - ${SERVER_IP}/24
-      optional: true
-      ignore-carrier: true
-EOF
-    if [ "${#WIFI_SSIDS[@]}" -gt 0 ] && [ -n "${WIFI_NIC}" ]; then
-        echo "  wifis:"
-        echo "    ${WIFI_NIC}:"
-        echo "      dhcp4: yes"
-        echo "      optional: true"
-        echo "      access-points:"
-        for i in "${!WIFI_SSIDS[@]}"; do
-            python3 - "${WIFI_SSIDS[$i]}" "${WIFI_PWDS[$i]}" <<'PYEOF'
-import json, sys
-ssid, pwd = sys.argv[1], sys.argv[2]
-if pwd:
-    print(f"        {json.dumps(ssid)}:")
-    print(f"          password: {json.dumps(pwd)}")
-else:
-    print(f"        {json.dumps(ssid)}: {{}}")
-PYEOF
-        done
-    fi
-} > "${NETPLAN_FILE}"
-chmod 600 "${NETPLAN_FILE}"
-
-if [ "${#WIFI_SSIDS[@]}" -gt 0 ]; then
-    command -v rfkill >/dev/null 2>&1 && rfkill unblock wifi || true
-fi
-netplan apply || true
-
-if ! ip -4 addr show dev "${LAN_NIC}" | grep -q "${SERVER_IP}/24"; then
-    ip addr add "${SERVER_IP}/24" dev "${LAN_NIC}" 2>/dev/null || true
-    ip link set "${LAN_NIC}" up 2>/dev/null || true
-fi
-echo "  -> $(ip -br a show dev "${LAN_NIC}")"
-
-# WiFi가 막 설정된 경우 IP 할당 최대 15초 대기
-if [ "${#WIFI_SSIDS[@]}" -gt 0 ] && [ -n "${WIFI_NIC}" ]; then
-    echo "  -> WiFi(${WIFI_NIC}) 연결 대기 중..."
-    for _ in $(seq 1 15); do
-        if ip -4 addr show dev "${WIFI_NIC}" | grep -q "inet "; then
-            echo "  -> $(ip -br a show dev "${WIFI_NIC}")"
-            break
-        fi
-        sleep 1
-    done
-fi
-
-# ------------------------------------------------------------------------------
-# 6. 기본 패키지 + Docker & Docker Compose 설치
-# ------------------------------------------------------------------------------
-echo "[2/7] 기본 패키지 및 Docker 설치 확인..."
+echo "[1/7] 기본 패키지 및 Docker 설치 확인..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl ufw wpasupplicant python3-cryptography "linux-modules-extra-$(uname -r)" || \
@@ -299,47 +206,9 @@ fi
 echo "  -> $(docker --version) / $(docker compose version)"
 
 # ------------------------------------------------------------------------------
-# 7. 방화벽(UFW) 및 노트북 절전 방지 설정
+# 6. 초경량 Secure Boot PXE 이미지 빌드 (온라인 패키지 필요 -> 네트워크 전환 전 수행)
 # ------------------------------------------------------------------------------
-echo "[3/7] UFW 방화벽 및 네트워크 격리 설정..."
-ufw allow 22/tcp >/dev/null
-ufw allow in on "${LAN_NIC}" to any port 67 proto udp >/dev/null
-ufw allow in on "${LAN_NIC}" to any port 69 proto udp >/dev/null
-ufw allow in on "${LAN_NIC}" to any port 80 proto tcp >/dev/null
-
-if [ -n "${EXT_NIC}" ]; then
-    ufw route deny in on "${LAN_NIC}" out on "${EXT_NIC}" >/dev/null
-fi
-
-if ! ufw status | grep -q "^Status: active"; then
-    ufw --force enable >/dev/null
-fi
-echo "  -> UFW 규칙 적용 완료 (SSH 22 허용, ${LAN_NIC} 67/69/80 허용)"
-
-if [[ "${SETUP_LID}" =~ ^[Yy]$ ]]; then
-    echo "[4/7] 노트북 덮개 닫힘 절전 방지 설정..."
-    if grep -qE '^#?HandleLidSwitch=' /etc/systemd/logind.conf; then
-        sed -i 's/^#\?HandleLidSwitch=.*/HandleLidSwitch=ignore/' /etc/systemd/logind.conf
-    else
-        echo "HandleLidSwitch=ignore" >> /etc/systemd/logind.conf
-    fi
-    systemctl restart systemd-logind
-    echo "  -> HandleLidSwitch=ignore 적용 완료"
-else
-    echo "[4/7] 노트북 덮개 절전 방지 건너뜀."
-fi
-
-# ------------------------------------------------------------------------------
-# 8. pxe/dnsmasq.conf 인터페이스 자동 설정
-# ------------------------------------------------------------------------------
-echo "[5/7] pxe/dnsmasq.conf 인터페이스 설정 (${LAN_NIC})..."
-sed -i "s/^interface=.*/interface=${LAN_NIC}/" "${SCRIPT_DIR}/pxe/dnsmasq.conf"
-echo "  -> $(grep '^interface=' "${SCRIPT_DIR}/pxe/dnsmasq.conf")"
-
-# ------------------------------------------------------------------------------
-# 9. 초경량 Secure Boot PXE 이미지 빌드
-# ------------------------------------------------------------------------------
-echo "[6/7] 초경량 Secure Boot PXE 부팅 이미지 확인..."
+echo "[2/7] 초경량 Secure Boot PXE 부팅 이미지 확인..."
 NEED_BUILD="y"
 if [ -f "${SCRIPT_DIR}/pxe/tftpboot/bootx64.efi" ] \
     && [ -f "${SCRIPT_DIR}/pxe/tftpboot/grubx64.efi" ] \
@@ -356,12 +225,78 @@ else
 fi
 
 # ------------------------------------------------------------------------------
+# 7. Docker 이미지 사전 풀 및 빌드 (네트워크 전환 전 수행)
+# ------------------------------------------------------------------------------
+echo "[3/7] Docker 이미지 사전 다운로드 및 빌드..."
+docker compose pull web || true
+docker compose build
+
+# ------------------------------------------------------------------------------
+# 8. Netplan 유선 LAN 고정 IP 설정 (기존 WiFi 설정은 건드리지 않음)
+# ------------------------------------------------------------------------------
+echo "[4/7] Netplan 유선 고정 IP 설정 (${LAN_NIC} -> ${SERVER_IP}/24)..."
+NETPLAN_FILE="/etc/netplan/01-diskwipe.yaml"
+cat > "${NETPLAN_FILE}" <<EOF
+network:
+  version: 2
+  ethernets:
+    ${LAN_NIC}:
+      dhcp4: no
+      addresses:
+        - ${SERVER_IP}/24
+      optional: true
+      ignore-carrier: true
+EOF
+chmod 600 "${NETPLAN_FILE}"
+netplan apply || true
+
+if ! ip -4 addr show dev "${LAN_NIC}" | grep -q "${SERVER_IP}/24"; then
+    ip addr add "${SERVER_IP}/24" dev "${LAN_NIC}" 2>/dev/null || true
+    ip link set "${LAN_NIC}" up 2>/dev/null || true
+fi
+echo "  -> $(ip -br a show dev "${LAN_NIC}")"
+
+# ------------------------------------------------------------------------------
+# 9. 방화벽(UFW), 덮개 절전 방지, pxe/dnsmasq.conf 설정
+# ------------------------------------------------------------------------------
+echo "[5/7] UFW 방화벽 및 네트워크 격리 설정..."
+ufw allow 22/tcp >/dev/null
+ufw allow in on "${LAN_NIC}" to any port 67 proto udp >/dev/null
+ufw allow in on "${LAN_NIC}" to any port 69 proto udp >/dev/null
+ufw allow in on "${LAN_NIC}" to any port 80 proto tcp >/dev/null
+
+if [ -n "${EXT_NIC}" ]; then
+    ufw route deny in on "${LAN_NIC}" out on "${EXT_NIC}" >/dev/null
+fi
+
+if ! ufw status | grep -q "^Status: active"; then
+    ufw --force enable >/dev/null
+fi
+echo "  -> UFW 규칙 적용 완료 (SSH 22 허용, ${LAN_NIC} 67/69/80 허용)"
+
+if [[ "${SETUP_LID}" =~ ^[Yy]$ ]]; then
+    echo "[6/7] 노트북 덮개 닫힘 절전 방지 및 dnsmasq.conf 설정..."
+    if grep -qE '^#?HandleLidSwitch=' /etc/systemd/logind.conf; then
+        sed -i 's/^#\?HandleLidSwitch=.*/HandleLidSwitch=ignore/' /etc/systemd/logind.conf
+    else
+        echo "HandleLidSwitch=ignore" >> /etc/systemd/logind.conf
+    fi
+    systemctl restart systemd-logind
+    echo "  -> HandleLidSwitch=ignore 적용 완료"
+else
+    echo "[6/7] pxe/dnsmasq.conf 인터페이스 설정..."
+fi
+
+sed -i "s/^interface=.*/interface=${LAN_NIC}/" "${SCRIPT_DIR}/pxe/dnsmasq.conf"
+echo "  -> $(grep '^interface=' "${SCRIPT_DIR}/pxe/dnsmasq.conf")"
+
+# ------------------------------------------------------------------------------
 # 10. Docker Compose 기동 및 헬스체크
 # ------------------------------------------------------------------------------
 echo "[7/7] Docker 컨테이너 기동 및 헬스체크..."
 mkdir -p "${SCRIPT_DIR}/Certificates"
 docker compose down --remove-orphans >/dev/null 2>&1 || true
-docker compose up -d --build
+docker compose up -d
 
 HEALTH_OK=0
 for _ in $(seq 1 15); do
